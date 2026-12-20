@@ -41,12 +41,13 @@ namespace pdflib
     // decoding; the render pipeline turns it on.
     bool extract_font_programs = false;
 
-    // Defilter the pixel payload of image XObjects, and decode and resample
-    // the /SMask (or /Mask stencil) alpha plane that goes with it. When off,
-    // bitmaps are still found and measured -- bounding box, visibility,
-    // dimensions, colour space, filters and decode parameters all come from
-    // the XObject dictionary -- but no sample data is touched. Callers that
-    // want the image bytes, and the render pipeline, must turn this on.
+    // Defilter the pixel payload of image XObjects and inline images, and
+    // decode and resample the /SMask (or /Mask stencil) alpha plane that goes
+    // with it. When off, bitmaps are still found and measured -- bounding box,
+    // visibility, dimensions, colour space, filters and decode parameters all
+    // come from the image dictionary -- but no sample data is touched.
+    // Callers that want the image bytes, and the render pipeline, must turn
+    // this on.
     // Only meaningful together with keep_bitmaps.
     bool extract_bitmap_pixels = true;
 

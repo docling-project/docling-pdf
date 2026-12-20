@@ -478,7 +478,6 @@ namespace pdflib
     image.bits_per_component = bits_per_component;
     image.color_space        = color_space;
     image.filters            = filters;
-    image.raw_stream_data    = stream_data;
 
     // A /CS that named an /Indexed resource arrives with its palette already
     // flattened to RGB, so the expansion below is the ordinary /DeviceRGB one.
@@ -493,8 +492,12 @@ namespace pdflib
     // nothing has defiltered it yet. Undo the transport filters in front of
     // the image codec so the codec decoders below get the bytes they expect;
     // when the chain is nothing but transport filters, undoing all of them
-    // leaves the samples themselves.
+    // leaves the samples themselves. A parse-only page keeps none of the
+    // image's bytes, as for an image XObject (b8).
+    if(config.extract_bitmap_pixels)
     {
+      image.raw_stream_data = stream_data;
+
       const std::size_t codec_index = stream_filters::image_codec_index(filters);
 
       auto encoded = stream_filters::apply_filters(stream_data,

@@ -143,7 +143,7 @@ namespace pdflib
 
     void set(QPDFObjectHandle& qpdf_xobjects_,
              pdf_timings& timings,
-             bool extract_bitmap_pixels = true);
+             bool extract_bitmap_pixels);
 
   private:
 

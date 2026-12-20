@@ -280,6 +280,12 @@ if(DOCLING_PDF_BUILD_THREADED_TESTS)
     set_tests_properties(page_finalization PROPERTIES
         TIMEOUT 600 SKIP_RETURN_CODE 77 ENVIRONMENT "DOCLING_PDF_RESOURCES=${CMAKE_PDF_DATA_DIR}")
 
+    add_executable(parse_only_images tests/cpp/test_parse_only_images.cpp)
+    target_link_libraries(parse_only_images PRIVATE docling_pdf_core)
+    add_test(NAME parse_only_images COMMAND parse_only_images)
+    set_tests_properties(parse_only_images PROPERTIES
+        TIMEOUT 60 ENVIRONMENT "DOCLING_PDF_RESOURCES=${CMAKE_PDF_DATA_DIR}")
+
     # One process per case: the asset folder is looked up once per process.
     add_executable(resource_lookup tests/cpp/test_resource_lookup.cpp)
     target_link_libraries(resource_lookup PRIVATE docling_pdf_core)
