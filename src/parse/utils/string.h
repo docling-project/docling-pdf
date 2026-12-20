@@ -345,7 +345,7 @@ namespace utils
         (ch >= 0x0750 && ch <= 0x077F) ||  // Arabic Supplement
         (ch >= 0x08A0 && ch <= 0x08FF) ||  // Arabic Extended-A
         (ch >= 0xFB50 && ch <= 0xFDFF) ||  // Arabic Presentation Forms-A
-        (ch >= 0xFE70 && ch <= 0xFEFF) ||  // Arabic Presentation Forms-B
+        (ch >= 0xFE70 && ch <= 0xFEFC) ||  // Arabic Presentation Forms-B, without U+FEFF (zero width no-break space, bidi class BN)
 
         // Hebrew script
         (ch >= 0x0590 && ch <= 0x05FF) ||  // Hebrew
