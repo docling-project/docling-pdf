@@ -1773,7 +1773,7 @@ namespace pdflib
         if(res.hasKey("/ColorSpace")){ QPDFObjectHandle o = res.getKey("/ColorSpace");page_colorspaces_->set(o); }
         if(res.hasKey("/Shading"))   { QPDFObjectHandle o = res.getKey("/Shading");   page_shadings_->set(o); }
         if(res.hasKey("/Pattern"))   { QPDFObjectHandle o = res.getKey("/Pattern");   page_patterns_->set(o); }
-        if(res.hasKey("/XObject"))   { QPDFObjectHandle o = res.getKey("/XObject");   page_xobjects_->set(o, timings); }
+        if(res.hasKey("/XObject"))   { QPDFObjectHandle o = res.getKey("/XObject");   page_xobjects_->set(o, timings, config.keep_bitmaps and config.extract_bitmap_pixels); }
       }
 
     // The path being filled bounds the pattern (PDF 32000-1, 8.7.3.1): the
@@ -1936,7 +1936,7 @@ namespace pdflib
             if(res.hasKey("/ColorSpace")){ QPDFObjectHandle o = res.getKey("/ColorSpace");page_colorspaces_->set(o); }
             if(res.hasKey("/Shading"))   { QPDFObjectHandle o = res.getKey("/Shading");   page_shadings_->set(o); }
             if(res.hasKey("/Pattern"))   { QPDFObjectHandle o = res.getKey("/Pattern");   page_patterns_->set(o); }
-            if(res.hasKey("/XObject"))   { QPDFObjectHandle o = res.getKey("/XObject");   page_xobjects_->set(o, timings); }
+            if(res.hasKey("/XObject"))   { QPDFObjectHandle o = res.getKey("/XObject");   page_xobjects_->set(o, timings, config.keep_bitmaps and config.extract_bitmap_pixels); }
           }
 
         pdf_decoder<STREAM> cell_stream(config,
@@ -2141,7 +2141,7 @@ namespace pdflib
       if(xobj.has_xobjects())
         {
           QPDFObjectHandle xobj_xobjects = xobj.get_xobjects();
-          page_xobjects_->set(xobj_xobjects, timings);
+          page_xobjects_->set(xobj_xobjects, timings, config.keep_bitmaps and config.extract_bitmap_pixels);
         }
 
       set_seconds = set_timer.get_time();
@@ -2318,7 +2318,7 @@ namespace pdflib
         if(resources.hasKey("/XObject"))
           {
             QPDFObjectHandle xobjects = resources.getKey("/XObject");
-            page_xobjects_->set(xobjects, timings);
+            page_xobjects_->set(xobjects, timings, config.keep_bitmaps and config.extract_bitmap_pixels);
           }
       }
 
@@ -2471,7 +2471,7 @@ namespace pdflib
         if(form.has_colorspaces()) { QPDFObjectHandle r = form.get_colorspaces(); colorspaces_->set(r); }
         if(form.has_shadings())    { QPDFObjectHandle r = form.get_shadings();    shadings_->set(r); }
         if(form.has_patterns())    { QPDFObjectHandle r = form.get_patterns();    patterns_->set(r); }
-        if(form.has_xobjects())    { QPDFObjectHandle r = form.get_xobjects();    xobjects_->set(r, timings); }
+        if(form.has_xobjects())    { QPDFObjectHandle r = form.get_xobjects();    xobjects_->set(r, timings, config.keep_bitmaps and config.extract_bitmap_pixels); }
 
         // Mask space is the group's /Matrix composed with the CTM at the `gs`,
         // in the order `cm` composes them (form first, then the CTM).

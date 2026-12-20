@@ -167,7 +167,7 @@ namespace pdflib
     // the samples and decoding the soft mask. See decode_config.
     void set(std::string      xobject_key_,
              QPDFObjectHandle qpdf_xobject_,
-             bool             extract_pixels = true);
+             bool             extract_pixels);
 
     // Image property getters
     int                      get_image_width() const;
