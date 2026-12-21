@@ -2256,6 +2256,28 @@ namespace pdflib
 	    ascent = font_bbox[3];
 	    LOG_S(WARNING) << " -> falling back on font-bbox for ascent (=" << ascent << ")";
 	  }
+
+        // Neither the descriptor nor /FontBBox gives a height. A cell of zero
+        // height is not drawn, so use the built-in font's metrics when the font
+        // is one of the standard 14, else a default of 0.75 em above and
+        // 0.25 em below the baseline (#545).
+        if(std::abs(ascent)<1.e-3 and std::abs(descent)<1.e-3)
+          {
+            if(bfonts.has(base_font))
+              {
+                ascent = bfonts[base_font]->get_ascend();
+                descent = bfonts[base_font]->get_descend();
+                LOG_S(WARNING) << " -> ascent (=" << ascent << ") and descent (=" << descent
+                               << ") retrieved from base-font (=" << base_font << ")";
+              }
+            else
+              {
+                ascent = 750.0;
+                descent = -250.0;
+                LOG_S(WARNING) << " -> falling back on default ascent (=" << ascent
+                               << ") and descent (=" << descent << ")";
+              }
+          }
       }
 
     capheight=0;
