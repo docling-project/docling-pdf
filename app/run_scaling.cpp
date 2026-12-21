@@ -893,12 +893,11 @@ namespace
                 {
                   // Q91 (L244): the engine's prefix with the file, not the parser's internal document key.
                   const std::string page_no = std::to_string(next->page_number());
-                  const std::string sdk_prefix = "Error decoding page " + page_no + " of ";
+                  const std::string sdk_prefix = "Error decoding page " + page_no + ": ";
                   std::string message = next->error()->what();
-                  if(const auto colon = message.find(": ", sdk_prefix.size());
-                     message.starts_with(sdk_prefix) and colon != std::string::npos)
+                  if(message.starts_with(sdk_prefix))
                     {
-                      message.erase(0, colon + 2);
+                      message.erase(0, sdk_prefix.size());
                     }
                   result.error_message =
                     (render ? "Error rendering page " : "Error decoding page ") + page_no + " of " + key + ": " + message;

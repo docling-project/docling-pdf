@@ -126,7 +126,7 @@ A form XObject that draws itself, directly or through other forms, fails its pag
 deeper than 8 levels fail it as `OVER_LIMIT` (L188 (1), L205 (2); 32 until Q104, L255: 8 levels fit a 1 MB
 Windows thread with Type 3 glyphs and tiling cells inside, and real documents nest at most 4). This holds wherever
 the form is drawn: page content, an annotation appearance, a Type 3 glyph, a tiling cell or a soft-mask group. Its
-message is the engine's and names the same 1-based page ("Error decoding page 1 of …", since 4a.1; plan §10).
+message is the engine's and names the same 1-based page ("Error decoding page 1: …", since 4a.1; plan §10).
 
 ### 1.4 Threads, blocking and memory
 
