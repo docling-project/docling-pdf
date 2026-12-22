@@ -95,7 +95,7 @@ These properties are available on Reader and Writer (`docling_pdf.compat.pypdf`;
 
 | Property | Result |
 |---|---|
-| `metadata` | `/Info` strings as a dictionary: `{"Title": "..."}` |
+| `metadata` | `/Info` text entries as pypdf's `DocumentInformation`: `metadata["/Title"]`, `.title`, `.creation_date`; `None` without `/Info` |
 | `xmp_metadata` | Raw XMP packet as text, or `None` |
 | `pdf_header`, `pdf_version` | Header such as `"%PDF-1.7"`, and version such as `"1.7"` |
 | `is_encrypted`, `encryption` | Encryption status and parameters |
@@ -110,10 +110,9 @@ Use `editor.has_form()`, `editor.has_form_on_page(page_no=1)`, and
 `editor.has_xfa()` to check for form data. Reader and Writer expose `has_form`
 and `has_xfa` as properties. [Form inspection](editing/forms.md#read-fields)
 
-These are detached Python values, not pypdf's `DocumentInformation`,
-`Destination` or `Field` objects. Editing a returned dictionary does not edit
-the PDF. On `PdfEditor` the same information is `info()`'s typed tables
-(`info()`, `outline()`, `named_destinations()`, `open_destination()`,
+These are detached Python values, not pypdf's `Destination` or `Field`
+objects. Editing a returned dictionary does not edit the PDF. On `PdfEditor`
+the same information is `info()`'s typed tables (`info()`, `outline()`, `named_destinations()`, `open_destination()`,
 `page_label(n)`, `attachments()`, `scripts()`, `encryption`, ...; pages one-based), and
 `get_fields()`, `get_object(object_id=12, depth=2)`, `trailer` and
 `root_object` are read-only JSON text (`json.loads`).
@@ -200,11 +199,18 @@ with PdfReader("document.pdf") as reader, PdfWriter() as writer:
 | Open, count and select pages | `PdfReader(source)`, `get_num_pages()`, `get_page(0)`, `pages[-1]`, `pages[:2]` | Reader and Writer page indices and page numbers are zero-based. |
 | Extract text | `page.extract_text()`, `page.extract_text(extraction_mode="layout")` | Returns docling-pdf text in the selected mode. |
 | Assemble and write | `add_page`, `insert_page`, `append`, `merge`, `add_blank_page`, `insert_blank_page`, `remove_page`, `write` | `write` returns `(opened_by_writer, stream)`. A Writer bound to a new or empty target writes at context exit. |
+| Read metadata | `metadata["/Title"]`, `metadata.title`, `.author`, `.creation_date`, ... | Keys and attributes follow pypdf; `None` without `/Info`. |
 | Compose pages | `writer.pages[i].merge_page(page2, expand=False, over=True)` | Positional arguments follow pypdf. The source is clipped to its CropBox. Expansion grows the destination MediaBox. |
 | Inspect forms | `get_fields`, `get_form_text_fields`, `get_pages_showing_field` | Fields are detached Python dictionaries. |
 | Encrypt output | `writer.encrypt(..., algorithm=...)` | Accepts pypdf's algorithm and permission flags. |
 
-Metadata, outlines, destinations and annotations return docling-pdf's
+`metadata` differs from pypdf in three ways. It holds text entries only, so
+`/Trapped` (a name) is missing. An attribute such as `.author` follows an
+indirect reference, where pypdf gives `None`. Text stored as UTF-8 without a
+byte order mark can come out garbled where pypdf decodes it. Keys without the
+slash (`metadata["Title"]`) still work for older code.
+
+Outlines, destinations and annotations return docling-pdf's
 inspection data. A destination whose page is a bare integer reports that
 zero-based page index, where pypdf reads an object number. `add_attachment` and `add_named_destination` return
 `None`. Use the Editor for form authoring, TOC generation, image import,

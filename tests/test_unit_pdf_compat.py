@@ -464,7 +464,7 @@ def test_compat_document_reads():
         editor.encrypt(user_password="pw", allow_modify=False)
         source = editor.source()
     with PdfReader(source) as reader:
-        assert reader.metadata == {"Author": "A", "Title": "T"}
+        assert reader.metadata == {"/Author": "A", "/Title": "T"}
         assert reader.xmp_metadata == "<x:xmpmeta xmlns:x='adobe:ns:meta/'/>"
         assert reader.is_encrypted
         assert reader.encryption["revision"] == 6
@@ -482,6 +482,120 @@ def test_compat_document_reads():
         assert (info["name"], info["description"], info["size"]) == ("a.txt", "d", 5)
         assert reader.get_attachment("a.txt") == b"hello"
         assert reader.javascript == {"hi": "app.alert(1)"}
+
+
+def with_info(entries):
+    """THREE with exactly these /Info entries, written by pypdf."""
+    writer = pypdf.PdfWriter(clone_from=BytesIO(THREE))
+    writer.metadata = entries
+    return writer_bytes(writer)
+
+
+INFO_ATTRIBUTES = sorted(
+    name
+    for name in vars(pypdf.DocumentInformation)
+    if isinstance(getattr(pypdf.DocumentInformation, name), property)
+)
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        {
+            "/Title": "2026년 재해보험금 지급 개선과제",
+            "/Author": "김창호",
+            "/Subject": "Ünïcode ✓",
+            "/Keywords": "보험, 약관",
+            "/Creator": "Writer",
+            "/Producer": "macOS 버전 26.2(빌드 25C56) Quartz PDFContext",
+            "/CreationDate": "D:20200331180255+09'00'",
+            "/ModDate": "D:20260109011813Z00'00'",
+            "/PTEX.Fullbanner": "a custom entry",
+        },
+        # pypdf gives None for an empty title, "" for the other empty entries
+        dict.fromkeys(("/Title", "/Author", "/Keywords", "/CreationDate"), ""),
+        {"/Producer": "only this one"},
+    ],
+)
+def test_metadata_is_pypdfs_document_information(entries):
+    data = with_info(entries)
+    expected = pypdf.PdfReader(BytesIO(data)).metadata
+    assert len(INFO_ATTRIBUTES) == 16
+    for document in (PdfReader(data), PdfWriter(clone_from=data)):
+        with document:
+            metadata = document.metadata
+            assert metadata == dict(expected) == entries
+            for name in INFO_ATTRIBUTES:
+                assert getattr(metadata, name) == getattr(expected, name), name
+
+
+@pytest.mark.parametrize(
+    "date",
+    [
+        "D:2013",
+        "D:201305",
+        "D:20130507170038",
+        "20130507170038",
+        "D:20130507170038Z",
+        "D:20130507170038Z00'00'",
+        "D:20130507170038+09'00'",
+        "D:20130507170038-05'30",
+        "D:20130507170038+09",
+        "Tue May  7 17:00:38 2013",
+        "D:20131345",
+    ],
+)
+def test_metadata_dates_are_read_as_pypdf_reads_them(date):
+    data = with_info({"/CreationDate": date, "/ModDate": date})
+    expected = pypdf.PdfReader(BytesIO(data)).metadata
+    with PdfReader(data) as reader:
+        metadata = reader.metadata
+    for name in ("creation_date", "modification_date"):
+        try:
+            value = getattr(expected, name)
+        except ValueError:
+            with pytest.raises(ValueError, match=re.escape(date)):
+                getattr(metadata, name)
+        else:
+            assert getattr(metadata, name) == value
+            assert getattr(metadata, name).utcoffset() == value.utcoffset()
+
+
+def test_metadata_is_none_without_an_info_dictionary():
+    data = simple_page_pdf("")
+    assert pypdf.PdfReader(BytesIO(data)).metadata is None
+    assert pypdf.PdfWriter(clone_from=BytesIO(data)).metadata is None
+    with PdfReader(data) as reader, PdfWriter(clone_from=data) as writer:
+        assert reader.metadata is None
+        assert writer.metadata is None
+        writer.add_metadata({"/Title": "now it has one"})
+        assert writer.metadata.title == "now it has one"
+
+
+def test_metadata_still_finds_names_without_their_slash():
+    # the keys `metadata` had before it followed pypdf
+    with PdfReader(with_info({"/Title": "T"})) as reader:
+        metadata = reader.metadata
+    assert metadata["Title"] == metadata.get("Title") == "T"
+    assert "Title" in metadata and "Author" not in metadata
+    assert metadata.get("Author", "nobody") == "nobody"
+    assert list(metadata) == ["/Title"]
+    for name in ("Author", "/Author"):
+        with pytest.raises(KeyError, match="Author"):
+            metadata[name]
+
+
+def test_metadata_reads_a_value_stored_as_a_reference():
+    # As macOS writes /Info. pypdf's metadata["/Author"] follows the reference
+    # and its .author does not (None); here both give the text.
+    source = pypdf.PdfWriter(clone_from=BytesIO(with_info({"/Title": "T"})))
+    author = source._add_object(pypdf.generic.TextStringObject("김창호"))
+    source._info[pypdf.generic.NameObject("/Author")] = author
+    data = writer_bytes(source)
+    expected = pypdf.PdfReader(BytesIO(data)).metadata
+    assert expected["/Author"] == "김창호"
+    with PdfReader(data) as reader:
+        assert reader.metadata["/Author"] == reader.metadata.author == "김창호"
 
 
 def test_compat_page_reads():

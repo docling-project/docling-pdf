@@ -189,8 +189,8 @@ def test_reader_inspects_without_decoding():
         assert reader.is_encrypted is False
         assert reader.encryption is None
         assert reader.metadata == {
-            "Title": "fixture",
-            "Author": "docling-pdf tests",
+            "/Title": "fixture",
+            "/Author": "docling-pdf tests",
         }
         assert reader.xmp_metadata is None
         assert widths(reader) == [200.0, 210.0, 220.0]
@@ -738,7 +738,7 @@ def test_write_metadata():
     expected = {"Title": "New title", "Subject": "Ünïcode ✓"}
     assert er.metadata(document) == expected
     with reread(document) as reader:
-        assert reader.metadata == expected
+        assert reader.metadata == {f"/{key}": text for key, text in expected.items()}
 
     if pypdf is not None:
         info = pypdf.PdfReader(BytesIO(document.to_bytes())).metadata

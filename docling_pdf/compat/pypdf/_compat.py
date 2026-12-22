@@ -30,6 +30,7 @@ from docling_pdf import (
     StaleHandleError,
     UnsupportedError,
 )
+from docling_pdf.compat.pypdf._metadata import DocumentInformation
 from docling_pdf.compat.pypdf._page import (
     PdfEditablePage,
     PdfPage,
@@ -269,10 +270,12 @@ class _PdfReaderCompat:
             return _encryption(info)
 
     @property
-    def metadata(self) -> dict[str, str]:
-        """The document information dictionary (/Info): Title, Author, ..."""
+    def metadata(self) -> DocumentInformation | None:
+        """The text entries of the document information dictionary (/Info),
+        or None when it has none."""
         with self._compat_info() as info:
-            return {entry.key: entry.value for entry in info.info()}
+            entries = {f"/{entry.key}": entry.value for entry in info.info()}
+        return DocumentInformation(entries) if entries else None
 
     @property
     def xmp_metadata(self) -> str | None:
