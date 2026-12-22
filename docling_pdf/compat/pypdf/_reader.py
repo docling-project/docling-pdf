@@ -4,7 +4,9 @@
 from docling_pdf.compat.pypdf import PdfReader
 
 with PdfReader("document.pdf") as reader:
-    print(len(reader.pages), reader.metadata.get("Title"))
+    print(len(reader.pages))
+    if reader.metadata is not None:
+        print(reader.metadata.title, reader.metadata.creation_date)
     for page in reader.pages:
         print(page.extract_text())
 ```
