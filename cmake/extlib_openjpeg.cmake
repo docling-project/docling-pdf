@@ -40,6 +40,8 @@ else()
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON \\
         -DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES} \\
         -DCMAKE_C_FLAGS=${ENV_ARCHFLAGS} \\
+        # OpenJPEG has no default build type: without one it is built without optimization.
+        -DCMAKE_BUILD_TYPE=Release \\
         -DBUILD_CODEC=OFF \\
         -DBUILD_JPIP=OFF \\
         -DBUILD_JPWL=OFF \\

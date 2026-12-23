@@ -69,7 +69,8 @@ else()
                 --prefix=${EXTERNALS_PREFIX_PATH}
                 --disable-shared
                 --enable-static
-                CFLAGS=-fPIC\ ${ENV_ARCHFLAGS}
+                # CFLAGS replaces configure's default (-g -O2), so it must name the optimization.
+                CFLAGS=-O2\ -fPIC\ ${ENV_ARCHFLAGS}
             BUILD_COMMAND make
             INSTALL_COMMAND make install
 

@@ -509,6 +509,21 @@ if(DOCLING_PDF_BUILD_C_API AND DOCLING_PDF_BUILD_THREADED_TESTS)
                 -DLIBRARY=$<TARGET_FILE:docling_pdf>
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/check_exports.cmake")
     set_tests_properties(check_exports PROPERTIES TIMEOUT 60)
+    # The bundled C libraries whose recipe must ask for optimization (not under MSVC: no nm).
+    if(NOT MSVC AND NOT DOCLING_PDF_SYSTEM_OPENJPEG)
+        add_test(NAME check_optimized_openjpeg
+            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIBRARY=$<TARGET_FILE:openjpeg>
+                    -DFUNCTION=opj_decode -DHELPER=opj_int_min
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/check_optimized.cmake")
+        set_tests_properties(check_optimized_openjpeg PROPERTIES TIMEOUT 60)
+    endif()
+    if(NOT MSVC AND NOT DOCLING_PDF_SYSTEM_LCMS2)
+        add_test(NAME check_optimized_lcms2
+            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIBRARY=$<TARGET_FILE:lcms2>
+                    -DFUNCTION=cmsDoTransform -DHELPER=_cmsQuickFloor
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/check_optimized.cmake")
+        set_tests_properties(check_optimized_lcms2 PROPERTIES TIMEOUT 60)
+    endif()
 
     # The same rows through the C++ SDK; include/ only, like the C consumer.
     add_executable(sdk_conformance tests/cpp/test_sdk_conformance.cpp)
