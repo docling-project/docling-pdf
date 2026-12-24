@@ -420,6 +420,11 @@ DPDF_API dpdf_status dpdf_request_set_min_visible_clip_extent(dpdf_request_t* re
  * keep_shapes (keep_bitmaps) the page has no such rows, so the cap never trips. */
 DPDF_API dpdf_status dpdf_request_set_max_num_lines(dpdf_request_t* request, int32_t max, dpdf_error_t** err);
 DPDF_API dpdf_status dpdf_request_set_max_num_bitmaps(dpdf_request_t* request, int32_t max, dpdf_error_t** err);
+/* [-1: no cap] a page that executes more content-stream operators (including nested form XObjects,
+ * Type 3 glyphs, tiling patterns, soft-mask groups and annotation appearances) than the cap fails as a
+ * page error DPDF_ERR_OVER_LIMIT; >= 0 the cap, below -1 DPDF_ERR_INVALID_ARGUMENT. */
+DPDF_API dpdf_status dpdf_request_set_max_page_operations(dpdf_request_t* request, int64_t max,
+                                                          dpdf_error_t** err);
 /* [false] keep the image bytes for dpdf_page_encoded_image (also on a renderable request). */
 DPDF_API dpdf_status dpdf_request_set_keep_image_bytes(dpdf_request_t* request, bool keep,
                                                        dpdf_error_t** err);

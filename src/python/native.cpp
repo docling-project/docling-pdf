@@ -819,12 +819,13 @@ namespace
                         bool char_normalization, bool apply_actual_text, bool detect_occluded_text,
                         bool remove_duplicate_cells, dp::PageBoundary page_boundary, double min_visible_clip_extent,
                         bool keep_image_bytes, std::optional<int> max_num_lines, std::optional<int> max_num_bitmaps,
-                        std::optional<dp::RenderConfig> eager) {
+                        std::optional<dp::RenderConfig> eager, std::optional<std::int64_t> max_page_operations) {
       return make(std::forward<Leading>(leading)...,
                   dp::DecodeOptions{renderable, keep_shapes, keep_bitmaps, keep_clips, keep_char_cells,
                                     create_word_cells, create_line_cells, keep_glyphs, char_normalization,
                                     apply_actual_text, detect_occluded_text, remove_duplicate_cells, page_boundary,
-                                    min_visible_clip_extent, keep_image_bytes, max_num_lines, max_num_bitmaps, eager});
+                                    min_visible_clip_extent, keep_image_bytes, max_num_lines, max_num_bitmaps, eager,
+                                    max_page_operations});
     };
     const dp::DecodeOptions defaults;
     auto def = [&](const auto&... args) {
@@ -850,7 +851,8 @@ namespace
         nb::arg("keep_image_bytes") = defaults.keep_image_bytes,
         nb::arg("max_num_lines") = defaults.max_num_lines,
         nb::arg("max_num_bitmaps") = defaults.max_num_bitmaps,
-        nb::arg("eager") = defaults.eager);
+        nb::arg("eager") = defaults.eager,
+        nb::arg("max_page_operations") = defaults.max_page_operations);
   }
 
   // A password (4f.1, spec §4): a str is text, prepared when the source is made; bytes are used as given. Bytes are

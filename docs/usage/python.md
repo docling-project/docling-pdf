@@ -122,6 +122,7 @@ every table, but neither what a render needs nor the image bytes:
 | `page_boundary` | `PageBoundary.crop` | measure the page on its crop box or its media box |
 | `remove_duplicate_cells`, `char_normalization`, `apply_actual_text`, `detect_occluded_text`, `keep_glyphs` | see [text](../concepts/text.md) | how text is cleaned |
 | `max_num_lines`, `max_num_bitmaps` | `None` | fail a page with more shapes or images than this |
+| `max_page_operations` | `None` | fail a page that executes more content-stream operators than this (`OverLimitError`) |
 | `eager` | `None` | a `RenderConfig`: render each page on its worker ([rendering](#render-a-page)) |
 
 Content that a request switched off is missing, not empty: asking for it raises `MissingContentError`. The spec

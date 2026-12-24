@@ -109,7 +109,8 @@ namespace pdflib
      * clipping or a stroke/fill pair explains the repeated paint. Ambiguous
      * runs survive. Rendering instructions are independent of these cells.
      */
-    void remove_overprinted_runs(page_item<PAGE_CELLS>& cells);
+    void remove_overprinted_runs(page_item<PAGE_CELLS>& cells,
+                                 const std::atomic<bool>* cancel_flag = nullptr);
 
     /**
      * @brief Removes nearly coincident copies of complete words or lines.
@@ -3188,7 +3189,8 @@ namespace pdflib
   }
 
   inline void page_item_sanitator<PAGE_CELLS>::remove_overprinted_runs(
-      page_item<PAGE_CELLS>& cells)
+      page_item<PAGE_CELLS>& cells,
+      const std::atomic<bool>* cancel_flag)
   {
     if(cells.size() < 2) { return; }
 
@@ -3367,6 +3369,10 @@ namespace pdflib
 
     for(std::size_t rank = 0; rank < runs.size(); ++rank)
       {
+        if(cancel_flag != nullptr and cancel_flag->load(std::memory_order_acquire))
+          {
+            throw page_cancelled();
+          }
         const auto& run = runs[rank];
         const bool duplicate = visit_neighbors(cells[run.glyphs.front()], [&](const postings& candidates) {
           const auto end = candidates.begin() + std::min(candidates.size(), max_candidates);

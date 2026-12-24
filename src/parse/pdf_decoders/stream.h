@@ -36,6 +36,41 @@ namespace pdflib
     form_level& operator=(const form_level&) = delete;
   };
 
+  // Shared across every stream decoder on one page (page contents, form
+  // XObjects, Type 3 glyphs, tiling patterns, soft-mask groups, and annotation
+  // appearance streams), so nested execution cannot reset the budget or miss
+  // cancellation.
+  struct page_work_budget
+  {
+    std::int64_t max_operations = -1; // -1 means no cap; >= 0 is the cap
+    std::uint64_t operation_count = 0;
+    const std::atomic<bool>* cancel_flag = nullptr;
+
+    explicit page_work_budget(std::int64_t max_operations_ = -1,
+                              const std::atomic<bool>* cancel_flag_ = nullptr):
+      max_operations(max_operations_), cancel_flag(cancel_flag_)
+    {}
+
+    void check_cancelled() const
+    {
+      if(cancel_flag != nullptr and cancel_flag->load(std::memory_order_acquire))
+        {
+          throw page_cancelled();
+        }
+    }
+
+    void consume_operation()
+    {
+      const std::uint64_t count = ++operation_count;
+      if(max_operations >= 0 and count > static_cast<std::uint64_t>(max_operations))
+        {
+          throw page_error(load_error::OVER_LIMIT,
+                           "the page exceeded max_page_operations "
+                           + std::to_string(max_operations));
+        }
+    }
+  };
+
   template<>
   class pdf_decoder<STREAM>
   {
@@ -73,6 +108,12 @@ namespace pdflib
     // instructions already in page coordinates. Must be called before
     // content delivery.
     void set_base_matrix(const std::array<double, 6>& matrix);
+
+    // Shares the page's operation budget and cancel flag with this stream decoder.
+    void set_work_budget(std::shared_ptr<page_work_budget> budget)
+    {
+      work_budget_ = std::move(budget);
+    }
 
     // Revises the visibility of the page's glyphs from what the content
     // stream painted after showing them (see text_visibility_tracker). Call
@@ -378,6 +419,11 @@ namespace pdflib
     std::shared_ptr<text_visibility_tracker> text_visibility_ =
       std::make_shared<text_visibility_tracker>(pdf_state<TEXT>::instr_count);
 
+    // Shared by every decoder working on one page (forms, Type 3 glyphs,
+    // tiling patterns, soft-mask groups, and appearance streams).
+    std::shared_ptr<page_work_budget> work_budget_ =
+      std::make_shared<page_work_budget>(config.max_page_operations);
+
     // BDC/EMC pairs must balance within a single content stream (PDF 32000-1,
     // 14.6), so this stack is per-decoder; cells created by nested form
     // XObjects still land in the shared page_cells and are covered by the
@@ -583,6 +629,7 @@ namespace pdflib
     qpdf_stream_instruction& inst,
     std::vector<qpdf_stream_instruction>& parameters)
   {
+    work_budget_->check_cancelled();
     if(inst.obj.isInlineImage())
       {
         read_inline_image_data(inst);
@@ -1834,6 +1881,7 @@ namespace pdflib
 
             cell_stream.soft_mask_cache_ = soft_mask_cache_;
             cell_stream.soft_mask_depth_ = soft_mask_depth_;
+            cell_stream.work_budget_ = work_budget_;
 
             bool updated_stack = cell_stream.update_stack(stack, stack_count);
             cell_stream.current_graphic_state().materialize_pattern_fill_color();
@@ -1952,6 +2000,8 @@ namespace pdflib
                                         page_xobjects_,
                                         *decoded,
                                         timings);
+
+        cell_stream.work_budget_ = work_budget_;
 
         // A fresh state, not a copy of the fill's: the identity CTM keeps the
         // cell in pattern space, and no clip or path is inherited.
@@ -2184,6 +2234,7 @@ namespace pdflib
         new_stream.soft_mask_cache_ = soft_mask_cache_;
         new_stream.soft_mask_depth_ = soft_mask_depth_;
         new_stream.text_visibility_ = text_visibility_;
+        new_stream.work_budget_ = work_budget_;
 
         bool updated_stack = new_stream.update_stack(stack, stack_count);
         if(xobj.has_bbox())
@@ -2350,6 +2401,8 @@ namespace pdflib
                                        instructions,
 
                                        timings);
+
+        new_stream.work_budget_ = work_budget_;
 
         bool updated_stack = new_stream.update_stack(stack, stack_count);
 
@@ -2522,6 +2575,7 @@ namespace pdflib
                                          timings);
         mask_decoder.soft_mask_cache_ = soft_mask_cache_;
         mask_decoder.soft_mask_depth_ = soft_mask_depth_ + 1;
+        mask_decoder.work_budget_ = work_budget_;
 
         QPDFObjectHandle group = spec.group;
         // The first callback must see the composed mask-space/gs matrix.
@@ -3046,6 +3100,8 @@ namespace pdflib
   void pdf_decoder<STREAM>::execute_operator(qpdf_stream_instruction              op,
                                              std::vector<qpdf_stream_instruction>& parameters)
   {
+    work_budget_->consume_operation();
+
     pdf_operator::operator_name name = pdf_operator::to_name(op.val);
     const auto cells_begin = page_cells.size();
 

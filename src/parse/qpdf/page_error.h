@@ -29,6 +29,17 @@ namespace pdflib
     std::string message;
   };
 
+  // Thrown inside page decoding when the caller cancelled the run or document.
+  // Inherits from page_error so operator-level recovery and nested decoders
+  // (tiling cells, soft masks) let it propagate straight out to the worker loop.
+  // Workers discard the result because the stop state is recorded under
+  // queue_mutex before the cancel flag is set.
+  class page_cancelled : public page_error
+  {
+  public:
+    page_cancelled(): page_error(load_error::UNKNOWN, "page decoding cancelled") {}
+  };
+
   // The category of a failed page (L190), shared by the parser's workers and the
   // editor: a qpdf error by its code, a missing page object as damaged, out of
   // memory as internal, a page_error by its own category, anything else unknown.

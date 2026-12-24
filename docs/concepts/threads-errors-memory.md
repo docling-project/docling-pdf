@@ -32,8 +32,8 @@ threads run while a page decodes or renders. The C++ and Rust types encode these
 - **Cancel a run** to drop every page not yet delivered. The run then ends quietly: the iteration stops, with no
   error.
 - **Cancel a document** to drop that document's pages; the run goes on with the others.
-- Pages a worker has already started finish decoding and are then thrown away, so a new run after a cancel waits
-  for them.
+- Pages a worker has already started stop at their next cancel check and are thrown away, so a new run after a
+  cancel waits only for that.
 - Closing or dropping a run cancels it.
 
 ### Which calls take time
@@ -70,7 +70,7 @@ number.
 | 3 | unsupported | a feature the reader does not implement |
 | 4 | io | a file is missing or unreadable; the resources folder is missing |
 | 5 | unknown | a load or page failure with no finer category |
-| 6 | over_limit | a page over a limit: shapes or images over `max_num_lines` or `max_num_bitmaps`, forms nested too deep |
+| 6 | over_limit | a page over a limit: shapes, images, or operators over `max_num_lines`, `max_num_bitmaps`, or `max_page_operations`, or forms nested too deep |
 | 10 | invalid_edit | an edit the editor refuses, for example on a read-only editor |
 | 11 | stale_handle | an editor page view used after its editor's page list changed |
 | 12 | write | writing the document failed |

@@ -85,7 +85,7 @@ argument have no `err` parameter.
 | 3 | `DPDF_ERR_UNSUPPORTED` | a feature the reader does not implement (load; a DocumentInfo section; `dpdf_page_decoded_image` of a 16-bit or `/Lab` image) | `unsupported` | `ErrorCategory.unsupported` | `Unsupported` |
 | 4 | `DPDF_ERR_IO` | file missing or unreadable; asset folder missing | `io` | `ErrorCategory.io` | `Io` |
 | 5 | `DPDF_ERR_UNKNOWN` | load, page or DocumentInfo section failure without a finer category | `unknown` | `ErrorCategory.unknown` | `Unknown` |
-| 6 | `DPDF_ERR_OVER_LIMIT` | a page over a cap (5c part 1, L205 (1)): form XObjects nested deeper than 8 levels (Q104, L255), `max_num_lines`, `max_num_bitmaps` (§6.1) | `over_limit` | `ErrorCategory.over_limit` | `OverLimit` |
+| 6 | `DPDF_ERR_OVER_LIMIT` | a page over a cap (5c part 1, L205 (1)): form XObjects nested deeper than 8 levels (Q104, L255), `max_num_lines`, `max_num_bitmaps`, `max_page_operations` (§6.1) | `over_limit` | `ErrorCategory.over_limit` | `OverLimit` |
 | 10 | `DPDF_ERR_INVALID_EDIT` | an edit the editor refuses: a `read_only` editor (4e.1); an edit that cannot apply (4e.2) | `invalid_edit` | `ErrorCategory.invalid_edit` | `InvalidEdit` |
 | 11 | `DPDF_ERR_STALE_HANDLE` | a read of an editor page view (4e.2b, §11), or its use as an edit's source page (4e.2c), after its editor's page list changed (a page removed or moved, one inserted before the last) | `stale_handle` | `ErrorCategory.stale_handle` | `StaleHandle` |
 | 12 | `DPDF_ERR_WRITE` | writing the document failed (`to_bytes`, `source()` of an edited document; 4f: to a path) | `write` | `ErrorCategory.write` | `Write` |
@@ -190,7 +190,7 @@ process-wide system font index once); `dpdf_page_encoded_image` (it builds the b
 the stored or defiltered bytes, or a JPEG encode for a Flate image and for a JPEG whose `/Decode` or colour
 space needs correcting, §9). An eager render runs in the worker, before the page is queued. A run's last release, a parser's
 last release, a new run or a load after a finished run, and `dpdf_parser_unload` wait for the worker threads to
-finish the pages they are decoding. `dpdf_run_create` starts the workers and returns; `cancel` returns at once.
+stop the pages they are decoding (at their next cancel check) and discard them. `dpdf_run_create` starts the workers and returns; `cancel` returns at once.
 `dpdf_parser_document_info` builds the whole snapshot now (b2: no laziness, no cache, nothing at load): it reads the
 catalog, the trailer's `/Info`, the `/Metadata` stream, the outline and the named and open destinations with each target
 page's dictionary (for the destination geometry), the page labels, the attachments' file specifications (not their
@@ -396,7 +396,7 @@ with `py.typed`.
   plain `int`. `ParserOptions` become keyword arguments of `Parser(...)`, `DecodeOptions` keyword arguments
   of the `PageRequest` factories: `renderable=False` (also positional), then keyword-only `keep_shapes=True`,
   …, `page_boundary=PageBoundary.crop`, `min_visible_clip_extent=0.001`, `keep_image_bytes=False`,
-  `max_num_lines: int | None = None`, `max_num_bitmaps: int | None = None`, `eager: RenderConfig | None = None` (§6.1). `Geometry` is a value (`page.geometry`); `TextMode`,
+  `max_num_lines: int | None = None`, `max_num_bitmaps: int | None = None`, `eager: RenderConfig | None = None`, `max_page_operations: int | None = None` (§6.1). `Geometry` is a value (`page.geometry`); `TextMode`,
   `PageBoundary`, `PixelFormat`, `ImageFormat` and `ColorModel` are enums (a value newer than the module is a member
   `unrecognized_<n>`, §1.6). `RenderConfig` is a value with a
   keyword-only constructor and read-write attributes of the C++ field names (§7); `render` takes a scale or a
@@ -814,6 +814,7 @@ as `MISSING_CONTENT`, never as an empty result (plan §5).
 | `min_visible_clip_extent` | double, `1e-3` | a clip path at most this wide or high does not clip an image (`is_visible`, `visible_*`); not finite or `< 0` is `INVALID_ARGUMENT` |
 | `keep_image_bytes` | bool, false | on: `dpdf_page_encoded_image` gives each placement's bytes (§9), also on a parse-only page, which then defilters the image samples as a renderable page does (b12; D-R5); off: it is `MISSING_CONTENT`, also on a renderable page, which holds the samples anyway (one rule per switch, plan §5). With `keep_bitmaps` off there are no placements and it is `MISSING_CONTENT` too (4c.2) |
 | `max_num_lines`, `max_num_bitmaps` | `int32_t`, `-1` (C++ `std::optional<int>`, Python `int \| None`, Rust `Option<u32>`; `nullopt`/`None`: no cap) | 5c part 1 (L188 (3)): a page with more shape rows (subpaths, the `SHAPES` table), or more image rows (`IMAGES`), than the cap fails as a page error `OVER_LIMIT`, in a run and in the editor's `page(n)`; at the cap it passes. The counts are the table rows the caller would see, so with `keep_shapes` (`keep_bitmaps`) off a cap never trips. The check runs after the decode: it fails the page, it does not limit the work. Below `-1` is `INVALID_ARGUMENT` (Rust cannot express it) |
+| `max_page_operations` | `int64_t`, `-1` (C++ `std::optional<std::int64_t>`, Python `int \| None`, Rust `Option<u64>`; `nullopt`/`None`: no cap) | Stops decoding a page as soon as its content-stream operator count (shared across nested form XObjects, Type 3 glyphs, tiling patterns, soft-mask groups, and annotation appearance streams) exceeds the cap, failing as a page error `OVER_LIMIT` in a run and in the editor's `page(n)`; at the cap it passes. Below `-1` is `INVALID_ARGUMENT` (Rust cannot express it). `cancel_run()` and `cancel_document()` also interrupt page decoding at each content-stream instruction and across post-decode stages |
 
 With every cell switch off, `intersects` with `CHARS` is `MISSING_CONTENT` (the chars are not built). Not exposed
 (L70): the deprecated contraction fields, `populate_json_objects`, the render-internal font-program, image-sample
@@ -862,7 +863,7 @@ There is no random access to one page of a parser: a page is read by running a r
   source buffers, the pages being decoded (up to `threads` more), the pages the caller holds, or the size of a
   page.
 - **Cancel.** `cancel` and `cancel_document` drop queued and buffered pages at once; pages a worker has already
-  claimed finish decoding and are discarded, so a release or a new run after a cancel waits for them (§1.4).
+  claimed stop at their next cancel check (each content-stream instruction, overprint run, or post-decode stage) and are discarded, so a release or a new run after a cancel waits only for that (§1.4).
   Repeated calls, an unknown document and calls on a terminal or detached run are no-ops.
 
 ## 7. Page

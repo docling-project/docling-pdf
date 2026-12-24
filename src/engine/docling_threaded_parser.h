@@ -84,10 +84,20 @@ namespace docling
                 result.timings.make_page_decoder_s
                   = std::chrono::duration<double>(clock_type::now() - stage_start).count();
 
+                const std::atomic<bool>* cancel_flag = request_cancel_flag(request);
+                const auto is_cancelled = [cancel_flag]() {
+                  return cancel_flag != nullptr and cancel_flag->load(std::memory_order_acquire);
+                };
+
                 stage_start = clock_type::now();
-                page_decoder->decode_page(page_config);
+                page_decoder->decode_page(page_config, cancel_flag);
                 result.timings.decode_page_s
                   = std::chrono::duration<double>(clock_type::now() - stage_start).count();
+
+                if(is_cancelled())
+                  {
+                    throw pdflib::page_cancelled();
+                  }
 
                 if(page_config.create_word_cells)
                   {
@@ -97,12 +107,22 @@ namespace docling
                       = std::chrono::duration<double>(clock_type::now() - stage_start).count();
                   }
 
+                if(is_cancelled())
+                  {
+                    throw pdflib::page_cancelled();
+                  }
+
                 if(page_config.create_line_cells)
                   {
                     stage_start = clock_type::now();
                     page_decoder->create_line_cells(page_config);
                     result.timings.create_line_cells_s
                       = std::chrono::duration<double>(clock_type::now() - stage_start).count();
+                  }
+
+                if(is_cancelled())
+                  {
+                    throw pdflib::page_cancelled();
                   }
 
                 // Finalization: the decoder, its resources and QPDF handles, the
@@ -150,6 +170,13 @@ namespace docling
                 result.page->get_timings().add_timing(pdflib::pdf_timings::KEY_PAGE_TOTAL, result.timings.total_s);
                 result.success = true;
               }
+          }
+        catch(const pdflib::page_cancelled&)
+          {
+            // Dropped silently by publish_result because the stop state was set
+            // under queue_mutex before the cancel flag.
+            result.success = false;
+            result.error_category = pdflib::load_error::UNKNOWN;
           }
         catch(const std::exception& exc)
           {

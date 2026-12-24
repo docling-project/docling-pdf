@@ -647,6 +647,13 @@ extern "C" {
     ) -> dpdf_status;
 }
 extern "C" {
+    pub fn dpdf_request_set_max_page_operations(
+        request: *mut dpdf_request_t,
+        max: i64,
+        err: *mut *mut dpdf_error_t,
+    ) -> dpdf_status;
+}
+extern "C" {
     pub fn dpdf_request_set_keep_image_bytes(
         request: *mut dpdf_request_t,
         keep: bool,

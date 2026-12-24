@@ -1234,7 +1234,7 @@ namespace
     p.active->final_state = state;
     p.active->fatal_message = std::move(result.error_message);
     p.active = nullptr;
-    p.engine.end_run(); // already claimed pages finish first
+    p.engine.end_run(); // claimed pages stop at their next cancel check and are discarded
     return true;
   }
 
@@ -1845,6 +1845,16 @@ DPDF_API dpdf_status dpdf_request_set_max_num_bitmaps(dpdf_request_t* request, i
     auto& q = require(request, "request");
     if(max < -1) { fail(DPDF_ERR_INVALID_ARGUMENT, "max_num_bitmaps must be -1 (no cap) or >= 0"); }
     q.config.max_num_bitmaps = max;
+    return DPDF_OK;
+  });
+}
+
+DPDF_API dpdf_status dpdf_request_set_max_page_operations(dpdf_request_t* request, int64_t max, dpdf_error_t** err)
+{
+  return guarded(err, [&]() {
+    auto& q = require(request, "request");
+    if(max < -1) { fail(DPDF_ERR_INVALID_ARGUMENT, "max_page_operations must be -1 (no cap) or >= 0"); }
+    q.config.max_page_operations = max;
     return DPDF_OK;
   });
 }

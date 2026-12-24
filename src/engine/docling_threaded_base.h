@@ -175,6 +175,11 @@ namespace docling
     {
       return static_cast<std::uint32_t>(request - run_requests.data());
     }
+    // Stable stop flag for the request take_task() returned; valid until workers join.
+    const std::atomic<bool>* request_cancel_flag(const run_request* request) const
+    {
+      return request_cancelled[request_index(request)].get();
+    }
     void publish_result(ResultType result);
     void shutdown_workers();
 
@@ -202,6 +207,10 @@ namespace docling
     bool run_cancelled = false;
     // Immutable while workers run; they read it without locking.
     std::vector<run_request> run_requests;
+    // One stop flag per entry of run_requests. Allocated in start_run() under
+    // queue_mutex, kept immutable in size while workers exist, and cleared only
+    // after workers join.
+    std::vector<std::unique_ptr<std::atomic<bool>>> request_cancelled;
     // {index into run_requests, 0-based page}
     std::deque<std::pair<std::uint32_t, std::int32_t>> task_queue;
     std::deque<ResultType> results_queue;
@@ -272,6 +281,10 @@ namespace docling
       tasks_remaining = 0;
       task_queue.clear();
       results_queue.swap(evicted);
+      for(auto& flag : request_cancelled)
+        {
+          flag->store(true, std::memory_order_release);
+        }
     }
 
     cv_results_consumed.notify_all();
@@ -446,6 +459,13 @@ namespace docling
 
     evicted.reserve(results_queue.size());
     cancelled_keys.insert(key);
+    for(std::size_t i = 0; i < run_requests.size(); ++i)
+      {
+        if(run_requests[i].key == key)
+          {
+            request_cancelled[i]->store(true, std::memory_order_release);
+          }
+      }
     const auto removed_tasks = std::erase_if(task_queue, [this, &key](const auto& task) {
       return run_requests[task.first].key == key;
     });
@@ -533,6 +553,7 @@ namespace docling
     started = false;
     run_cancelled = false;
     run_requests.clear();
+    request_cancelled.clear();
     ++batch_generation;
     cv_results_available.notify_all();
   }
@@ -561,8 +582,11 @@ namespace docling
     try
       {
         run_requests = std::move(requests);
+        request_cancelled.clear();
+        request_cancelled.reserve(run_requests.size());
         for(std::uint32_t index = 0; index < run_requests.size(); ++index)
           {
+            request_cancelled.push_back(std::make_unique<std::atomic<bool>>(false));
             const auto& request = run_requests[index];
             // cancel_document before the run drops the document
             if(cancelled_keys.contains(request.key))
@@ -618,6 +642,7 @@ namespace docling
         fatal_error.reset(); // a started worker may have failed meanwhile
         claimed_pages.clear();
         run_requests.clear();
+        request_cancelled.clear();
         ++batch_generation;
         throw std::runtime_error(std::string("could not start the run: ") + exc.what());
       }
@@ -732,6 +757,10 @@ namespace docling
       // As in shutdown_workers: no queued work or buffered result survives.
       tasks_remaining = 0;
       task_queue.clear();
+      for(auto& flag : request_cancelled)
+        {
+          flag->store(true, std::memory_order_release);
+        }
     }
     cv_results_consumed.notify_all();
     cv_results_available.notify_all();
@@ -806,6 +835,10 @@ namespace docling
       for(const auto& request : run_requests)
         {
           cancelled_keys.insert(request.key);
+        }
+      for(auto& flag : request_cancelled)
+        {
+          flag->store(true, std::memory_order_release);
         }
       // Claimed pages are discarded at publication (their keys are cancelled).
       task_queue.clear();

@@ -36,6 +36,7 @@ compute for those pages:
 | `page_boundary` | crop box | measure the page on its crop box or on its media box |
 | `min_visible_clip_extent` | 0.001 | a clip path at most this wide does not hide an image |
 | `max_num_lines`, `max_num_bitmaps` | no limit | fail a page with more shapes or images than this |
+| `max_page_operations` | no limit | fail a page that executes more content-stream operators than this (`OVER_LIMIT`) |
 | `eager` | none | render each page on its worker with this render configuration |
 | text options | | `remove_duplicate_cells`, `char_normalization`, `apply_actual_text`, `detect_occluded_text`, `keep_glyphs`: see [text](text.md) |
 

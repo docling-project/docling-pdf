@@ -2914,6 +2914,8 @@ namespace docling_pdf
     std::optional<int> max_num_lines;
     std::optional<int> max_num_bitmaps;
     std::optional<RenderConfig> eager;     // rendered in the worker; needs renderable, no crop
+    // A page executing more content-stream operators (including nested streams) fails with OverLimitError; nullopt: no cap.
+    std::optional<std::int64_t> max_page_operations;
   };
 
   // One document and a selection of its pages (1-based), decoded with `options`.
@@ -3089,6 +3091,7 @@ namespace docling_pdf
     detail::check(dpdf_request_set_keep_image_bytes(c, o.keep_image_bytes, &err), err);
     detail::check(dpdf_request_set_max_num_lines(c, o.max_num_lines.value_or(-1), &err), err);
     detail::check(dpdf_request_set_max_num_bitmaps(c, o.max_num_bitmaps.value_or(-1), &err), err);
+    detail::check(dpdf_request_set_max_page_operations(c, o.max_page_operations.value_or(-1), &err), err);
     if(o.eager) { detail::check(dpdf_request_set_eager_render(c, detail::make_render_config(*o.eager).get(), &err), err); }
   }
 

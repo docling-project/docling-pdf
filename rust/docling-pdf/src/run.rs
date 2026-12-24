@@ -300,6 +300,12 @@ pub struct DecodeOptions {
     /// [`Page::render_with`] that matches it returns that image. Needs `renderable`; refused with
     /// a crop. Images are decoded for its scale (a render at another scale decodes them again).
     pub eager: Option<RenderConfig>,
+    /// A page executing more content-stream operators (including nested form XObjects, Type 3
+    /// glyphs, tiling patterns, soft-mask groups and annotation appearances) fails with
+    /// [`ErrorKind::OverLimit`]; `None`: no cap.
+    ///
+    /// [`ErrorKind::OverLimit`]: crate::ErrorKind::OverLimit
+    pub max_page_operations: Option<u64>,
 }
 
 impl Default for DecodeOptions {
@@ -323,6 +329,7 @@ impl Default for DecodeOptions {
             max_num_lines: None,
             max_num_bitmaps: None,
             eager: None,
+            max_page_operations: None,
         }
     }
 }
@@ -450,6 +457,10 @@ impl PageRequest {
         call(|err| unsafe { sys::dpdf_request_set_max_num_lines(q.0, cap(o.max_num_lines), err) })?;
         call(|err| unsafe {
             sys::dpdf_request_set_max_num_bitmaps(q.0, cap(o.max_num_bitmaps), err)
+        })?;
+        let cap64 = |max: Option<u64>| max.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX));
+        call(|err| unsafe {
+            sys::dpdf_request_set_max_page_operations(q.0, cap64(o.max_page_operations), err)
         })?;
         if let Some(eager) = &o.eager {
             let c = eager.to_c()?;
