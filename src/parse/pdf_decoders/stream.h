@@ -2742,10 +2742,7 @@ namespace pdflib
           }
         for(uint32_t c : cps)
           {
-            if((c >= 0x0300 && c <= 0x036F) || (c >= 0x0610 && c <= 0x061A) ||
-               (c >= 0x064B && c <= 0x065F) || c == 0x0670 ||
-               (c >= 0x06D6 && c <= 0x06ED && c != 0x06DD && c != 0x06DE &&
-                c != 0x06E5 && c != 0x06E6 && c != 0x06E9))
+            if(utils::string::is_combining_mark_char(c))
               {
                 has_mark = true;
               }

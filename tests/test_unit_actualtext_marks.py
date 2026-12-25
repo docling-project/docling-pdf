@@ -26,6 +26,13 @@ GLYPHS = {
     "n": ("0646", 500),  # noon
     "A": ("0627", 300),  # alef
     "x": ("062E", 700),  # khah
+    "P": ("0E1E", 600),  # pho phan
+    "N": ("0E19", 600),  # no nu
+    "D": ("0E17", 600),  # tho thahan
+    "U": ("0E37", 0),  # sara uee, a zero-width mark
+    "I": ("0E35", 0),  # sara ii, a zero-width mark
+    "T": ("0E49", 0),  # mai tho, a zero-width mark
+    "E": ("0E48", 0),  # mai ek, a zero-width mark
 }
 
 
@@ -93,6 +100,14 @@ def test_mark_painted_first_stays_in_its_word(actual, painted, after, word):
     page = _parse(f"{_span(actual, painted)} {rest}")
     assert page.cells(dp.CellKind.word_cells).text() == [_text(word)]
     assert page.cells(dp.CellKind.line_cells).text() == [_text(word)]
+
+
+def test_thai_marks_painted_after_their_letter_stay_in_the_word():
+    # Chrome and LibreOffice write «พื้นที่» with one span for each letter that
+    # has marks. The letter comes first, then each mark as a zero-width glyph.
+    page = _parse(f"{_span('PUT', 'PUT')} (N) Tj {_span('DIE', 'DIE')}")
+    assert page.cells(dp.CellKind.word_cells).text() == [_text("PUTNDIE")]
+    assert page.cells(dp.CellKind.line_cells).text() == [_text("PUTNDIE")]
 
 
 def test_span_without_mark_keeps_glyph_geometry():
