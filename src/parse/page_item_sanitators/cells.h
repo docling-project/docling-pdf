@@ -1527,6 +1527,22 @@ namespace pdflib
       return (to_after <= tolerance or on_after <= tolerance) and from_before > tolerance;
     };
 
+    auto is_zero_width_mark = [](const page_item<PAGE_CELL>& c) {
+      if(not is_attached_mark(c, nullptr, nullptr) or
+         not utf8::is_valid(c.text.begin(), c.text.end()))
+        {
+          return false;
+        }
+      for(auto itr = c.text.begin(); itr != c.text.end();)
+        {
+          if(not utils::string::is_combining_mark_char(utf8::next(itr, c.text.end())))
+            {
+              return false;
+            }
+        }
+      return true;
+    };
+
     std::vector<line_run> runs;
     for(std::size_t i = 0; i < cells.size(); ++i)
       {
@@ -1557,7 +1573,11 @@ namespace pdflib
         for(auto itr = runs.back().cells.rbegin();
             itr != runs.back().cells.rend(); ++itr)
           {
-            if(not is_semantic_space(*itr))
+            if(is_semantic_space(*itr)) { continue; }
+            if(previous_visible == nullptr) { previous_visible = &*itr; }
+            // A zero-width mark painted after its letter has no trailing
+            // edge: the line goes on from the letter, not from the mark.
+            if(not (itr->left_to_right and is_zero_width_mark(*itr)))
               {
                 previous_visible = &*itr;
                 break;
@@ -2839,7 +2859,10 @@ namespace pdflib
                    is_attached_mark(cell, previous_visible, next_visible) and
                    word_baselines_compatible(*previous_visible, cell))
                   {
-                    if(next_visible == nullptr or mark_lies_on(cell, previous_visible))
+                    // In left-to-right text a mark that lies on neither glyph
+                    // belongs to the letter painted before it.
+                    if(next_visible == nullptr or mark_lies_on(cell, previous_visible) or
+                       (cell.left_to_right and not mark_lies_on(cell, next_visible)))
                       {
                         word_spans.back().second = index + 1;
                         continue;
