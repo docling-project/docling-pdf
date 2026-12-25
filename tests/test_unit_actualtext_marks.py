@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # SPDX-License-Identifier: MIT
-"""A letter and its combining mark in one /ActualText span stay together.
+"""A letter and its combining mark stay together.
 
 Chrome writes an Arabic or Persian letter that has a combining mark (a kasra,
 the hamza of the ezafe) as one /ActualText span that paints the zero-width
@@ -33,6 +33,7 @@ GLYPHS = {
     "I": ("0E35", 0),  # sara ii, a zero-width mark
     "T": ("0E49", 0),  # mai tho, a zero-width mark
     "E": ("0E48", 0),  # mai ek, a zero-width mark
+    " ": ("0020", 250),
 }
 
 
@@ -119,3 +120,27 @@ def test_span_without_mark_keeps_glyph_geometry():
     assert boxes[_text("b")].r <= boxes[_text("r")].l + 1e-6
     assert boxes[_text("b")].r - boxes[_text("b")].l == pytest.approx(18.0)
     assert boxes[_text("r")].r - boxes[_text("r")].l == pytest.approx(8.0)
+
+
+@pytest.mark.parametrize(
+    "painted, words",
+    [
+        # Word writes «พื้นที่» without /ActualText, each mark after its letter
+        ("PUTNDIE", ["PUTNDIE"]),
+        # a mark at the end of a word, before the space
+        ("PUTNDIE DIE", ["PUTNDIE", "DIE"]),
+    ],
+)
+def test_line_goes_on_after_a_zero_width_mark(painted, words):
+    page = _parse(f"({painted}) Tj")
+    assert page.cells(dp.CellKind.word_cells).text() == [_text(w) for w in words]
+    line = " ".join(_text(w) for w in words)
+    assert page.cells(dp.CellKind.line_cells).text() == [line]
+
+
+def test_mark_beside_its_letter_stays_in_the_word_before():
+    # some fonts paint the mark a little outside its letter; the next glyph,
+    # here in another column, must not take it
+    page = _parse("[(PUTND) -150 (E) -3000 (N)] TJ")
+    words = page.cells(dp.CellKind.word_cells).text()
+    assert words == [_text("PUTNDE"), _text("N")]
