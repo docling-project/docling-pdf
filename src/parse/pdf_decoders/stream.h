@@ -2823,8 +2823,13 @@ namespace pdflib
         // cell: zero-advance overlay glyphs (composed accents) trail *behind*
         // the base letter. Projection onto the baseline keeps rotated text
         // oriented correctly.
+        // A mark does not move the cursor. Its edge can stand above or below
+        // the letter, where the next glyph on the line would not meet it.
+        const bool moves_cursor = not cell.has_text_placement or
+          std::hypot(cell.text_advance_x - cell.text_origin_x,
+                     cell.text_advance_y - cell.text_origin_y) > 1.e-6;
         double proj = cell.r_x1*dir_x + cell.r_y1*dir_y;
-        if(proj>max_proj)
+        if(moves_cursor and proj>max_proj)
           {
             max_proj = proj;
 

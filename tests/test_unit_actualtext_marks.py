@@ -111,6 +111,15 @@ def test_thai_marks_painted_after_their_letter_stay_in_the_word():
     assert page.cells(dp.CellKind.line_cells).text() == [_text("PUTNDIE")]
 
 
+def test_mark_above_its_letter_does_not_move_the_edge_of_the_letter():
+    # the box of the mark stands above the letter and ends a little after it,
+    # as in a page that Chrome prints with the font Loma
+    span = f"/Span << /ActualText <{_utf16('DI')}> >> BDC"
+    page = _parse(f"{span} (D) Tj 12.5 0 Td 25 Ts (I) Tj 0 Ts EMC 0 0 Td (N) Tj")
+    assert page.cells(dp.CellKind.word_cells).text() == [_text("DIN")]
+    assert page.cells(dp.CellKind.line_cells).text() == [_text("DIN")]
+
+
 def test_span_without_mark_keeps_glyph_geometry():
     # the /ActualText has one character per glyph and no mark: each character
     # keeps the box of its own glyph
