@@ -17,6 +17,8 @@ These tests build the PDFs in memory: base-14 Helvetica for regular text plus
 a non-embedded TrueType 'caron' font whose only code 0x4D has zero advance.
 """
 
+import time
+
 import docling_pdf as dp
 from tests.pdf_builder import parse_results
 
@@ -24,12 +26,14 @@ from tests.pdf_builder import parse_results
 SCARON = "<FEFF0161>"
 
 
-def _build_pdf(content: str) -> bytes:
+def _build_pdf(content: str, properties: str = "") -> bytes:
+    # `properties` is the body of the page's /Properties resource dictionary
     objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 220 100] "
-        "/Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 5 0 R >>",
+        "/Resources << /Font << /F1 4 0 R /F2 6 0 R >> "
+        f"/Properties << {properties} >> >> /Contents 5 0 R >>",
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica "
         "/Encoding /WinAnsiEncoding >>",
         f"<< /Length {len(content)} >>\nstream\n{content}\nendstream",
@@ -59,9 +63,13 @@ def _build_pdf(content: str) -> bytes:
     return out
 
 
-def _extract_text(content: str, apply_actual_text: bool = True) -> str:
+def _extract_text(
+    content: str, apply_actual_text: bool = True, properties: str = ""
+) -> str:
     page = parse_results(
-        _build_pdf(content), apply_actual_text=apply_actual_text, page_numbers=[1]
+        _build_pdf(content, properties),
+        apply_actual_text=apply_actual_text,
+        page_numbers=[1],
     )[1].page
     return "".join(page.cells(dp.CellKind.line_cells).text())
 
@@ -121,11 +129,47 @@ def test_actual_text_span_without_text_cells_is_skipped():
     assert _extract_text(content) == "x"
 
 
-def test_named_properties_are_ignored_gracefully():
-    # BDC with a name operand (resolved via /Properties) is not inspected;
-    # the span decodes as if unmarked
+def test_named_property_list_gives_actual_text():
+    # the operand names an entry of the /Properties resource (14.6.2); the
+    # second span names the same entry again
+    content = (
+        "BT /F1 24 Tf 40 50 Td /Span /P1 BDC (xy) Tj EMC (z) Tj "
+        "/Span /P1 BDC (xy) Tj EMC ET"
+    )
+    properties = "/P1 << /ActualText (ab) >>"
+    assert _extract_text(content, properties=properties) == "abzab"
+    assert (
+        _extract_text(content, apply_actual_text=False, properties=properties)
+        == "xyzxy"
+    )
+
+
+def test_named_property_list_without_actual_text_changes_nothing():
+    # an optional-content group, and a name that /Properties does not have
     content = "BT /F1 24 Tf 40 50 Td /OC /MC0 BDC (ok) Tj EMC ET"
+    group = "/MC0 << /Type /OCG /Name (Layer) >>"
+    assert _extract_text(content, properties=group) == "ok"
     assert _extract_text(content) == "ok"
+
+
+def test_long_actual_text_named_by_many_spans_is_decoded_once():
+    # A name costs a few bytes and can point at a string of any length, so the
+    # cost must not be the product of the two. Both pages have the same long
+    # string and the same number of spans; one span or every span names it.
+    properties = f"/P1 << /ActualText ({'a' * 1_000_000}) >> /P2 << /MCID 0 >>"
+
+    def seconds(long_spans: int) -> float:
+        names = ["/P1"] * long_spans + ["/P2"] * (2_000 - long_spans)
+        spans = " ".join(f"/Span {name} BDC (x) Tj EMC" for name in names)
+        source = _build_pdf(f"BT /F1 1 Tf 40 50 Td {spans} ET", properties)
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            assert parse_results(source)[1]
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    assert seconds(2_000) < 5 * seconds(1)
 
 
 def test_nested_spans_outer_actual_text_wins():

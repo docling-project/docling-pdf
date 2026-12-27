@@ -79,6 +79,15 @@ namespace pdflib
     // once, after the page's content stream is decoded.
     void apply_text_visibility();
 
+    // The /Properties resource dictionaries in which a `/Tag /Name BDC` looks
+    // up its name (ISO 32000-2, 14.6.2), innermost first: a form XObject's own
+    // dictionary, then its caller's, as the other resources chain. Must be
+    // called before content delivery.
+    void set_property_lists(std::vector<QPDFObjectHandle> lists)
+    {
+      property_lists = std::move(lists);
+    }
+
   private:
 
     // Internal save/restore scopes cannot depend on normal return: a nested
@@ -257,9 +266,8 @@ namespace pdflib
     // replacement text (PDF 32000-1, section 14.9.4)
     struct marked_content_entry
     {
-      bool        has_actual_text = false;
-      std::string actual_text     = ""; // UTF-8
-      std::size_t cells_begin     = 0;  // page_cells.size() at BDC/BMC
+      std::shared_ptr<const std::string> actual_text; // UTF-8, null when absent
+      std::size_t cells_begin = 0; // page_cells.size() at BDC/BMC
 
       // tagged-PDF linkage (PDF 32000-2, 14.7.5 and 14.8.2.2.2)
       int         mcid          = -1; // /MCID of the sequence, -1 when absent
@@ -269,11 +277,18 @@ namespace pdflib
     void begin_marked_content(std::vector<qpdf_stream_instruction>& parameters);
     void end_marked_content();
 
+    // The property list `name` refers to; null when no dictionary has it.
+    QPDFObjectHandle find_property_list(const std::string& name);
+
     void apply_actual_text(const marked_content_entry& entry);
     void apply_marked_content_tags(std::size_t begin);
     marked_content_entry inherited_marked_content;
     std::map<std::pair<std::string, std::string>,
       std::shared_ptr<const marked_content_artifact>> artifact_types;
+    std::vector<QPDFObjectHandle> property_lists;
+    // The /ActualText of the named property lists, decoded once per name: the
+    // content can name one long string any number of times.
+    std::map<std::string, std::shared_ptr<const std::string>> named_actual_texts;
     const marked_content_entry& active_marked_content() const
     {
       return marked_content_stack.empty() ? inherited_marked_content : marked_content_stack.back();
@@ -2195,6 +2210,13 @@ namespace pdflib
         new_stream.inherited_marked_content.mcid = active_marked_content().mcid;
         new_stream.inherited_marked_content.artifact = active_marked_content().artifact;
 
+        std::vector<QPDFObjectHandle> form_property_lists = property_lists;
+        if(xobj.has_properties())
+          {
+            form_property_lists.insert(form_property_lists.begin(), xobj.get_properties());
+          }
+        new_stream.set_property_lists(std::move(form_property_lists));
+
         std::vector<qpdf_stream_instruction> parameters;
         {
           // Hold our own QPDF handle until the synchronous nested parse returns.
@@ -2565,9 +2587,8 @@ namespace pdflib
 
   // BMC has one operand (tag), BDC has two (tag + properties). The properties
   // operand of BDC is either an inline dictionary or a name referring to the
-  // /Properties resource dictionary; only inline dictionaries are inspected
-  // for /ActualText here (the named form is rare for /ActualText, which is
-  // content-specific by nature).
+  // /Properties resource dictionary (ISO 32000-2, 14.6.2). A name without an
+  // entry there leaves the sequence without properties.
   void pdf_decoder<STREAM>::begin_marked_content(std::vector<qpdf_stream_instruction>& parameters)
   {
     marked_content_entry entry;
@@ -2575,16 +2596,30 @@ namespace pdflib
     entry.mcid = active_marked_content().mcid;
     entry.artifact = active_marked_content().artifact;
 
-    // BDC tag (first operand) and inline property list: /MCID links the
+    QPDFObjectHandle dict = QPDFObjectHandle::newNull();
+    std::string list_name; // empty for an inline property list
+    if(parameters.size()>=2)
+      {
+        qpdf_stream_instruction& props = parameters.back();
+        if(props.is_dict())
+          {
+            dict = props.obj;
+          }
+        else if(props.obj.isName())
+          {
+            list_name = props.obj.getName();
+            dict = find_property_list(list_name);
+          }
+      }
+
+    // BDC tag (first operand) and property list: /MCID links the
     // sequence to a structure element, /Artifact marks non-real content.
     bool is_artifact = parameters.size()>=1 and parameters.front().obj.isName()
       and parameters.front().obj.getName()=="/Artifact";
     marked_content_artifact artifact{"/Artifact", ""};
 
-    if(parameters.size()>=2 and parameters.back().is_dict())
+    if(dict.isDictionary())
       {
-        QPDFObjectHandle dict = parameters.back().obj;
-
         if(dict.hasKey("/MCID") and dict.getKey("/MCID").isInteger())
           {
             int mcid = static_cast<int>(dict.getKey("/MCID").getIntValue());
@@ -2602,28 +2637,24 @@ namespace pdflib
           }
       }
 
-    if(config.apply_actual_text and parameters.size()>=2)
+    if(config.apply_actual_text and dict.isDictionary() and
+       dict.hasKey("/ActualText") and dict.getKey("/ActualText").isString())
       {
-        qpdf_stream_instruction& props = parameters.back();
-
-        if(props.is_dict())
+        auto it = named_actual_texts.find(list_name);
+        if(it!=named_actual_texts.end())
           {
-            QPDFObjectHandle dict = props.obj;
-
-            if(dict.hasKey("/ActualText") and dict.getKey("/ActualText").isString())
-              {
-                entry.has_actual_text = true;
-                // getUTF8Value decodes UTF-16BE (BOM) and PDFDoc strings
-                entry.actual_text = dict.getKey("/ActualText").getUTF8Value();
-
-                LOG_S(INFO) << "BDC with /ActualText: '" << entry.actual_text << "'";
-              }
+            entry.actual_text = it->second;
           }
-        else if(props.obj.isName())
+        else
           {
-            LOG_S(INFO) << "BDC with named properties " << props.obj.getName()
-                        << ": not resolved against /Properties, /ActualText (if any) is ignored";
+            // getUTF8Value decodes UTF-16BE (BOM) and PDFDoc strings
+            entry.actual_text = std::make_shared<const std::string>(
+              dict.getKey("/ActualText").getUTF8Value());
+
+            if(not list_name.empty()) { named_actual_texts.emplace(list_name, entry.actual_text); }
           }
+
+        LOG_S(INFO) << "BDC with /ActualText: '" << *entry.actual_text << "'";
       }
 
     if(is_artifact)
@@ -2640,6 +2671,20 @@ namespace pdflib
     marked_content_stack.push_back(std::move(entry));
   }
 
+  QPDFObjectHandle pdf_decoder<STREAM>::find_property_list(const std::string& name)
+  {
+    for(QPDFObjectHandle& lists : property_lists)
+      {
+        if(lists.isDictionary() and lists.getKey(name).isDictionary())
+          {
+            return lists.getKey(name);
+          }
+      }
+
+    LOG_S(INFO) << "BDC with named properties " << name << ": no such entry in /Properties";
+    return QPDFObjectHandle::newNull();
+  }
+
   void pdf_decoder<STREAM>::end_marked_content()
   {
     if(marked_content_stack.empty())
@@ -2651,7 +2696,7 @@ namespace pdflib
     marked_content_entry entry = std::move(marked_content_stack.back());
     marked_content_stack.pop_back();
 
-    if(entry.has_actual_text)
+    if(entry.actual_text)
       {
         apply_actual_text(entry);
       }
@@ -2692,6 +2737,8 @@ namespace pdflib
   // the wrong key) is rejected.
   void pdf_decoder<STREAM>::apply_actual_text(const marked_content_entry& entry)
   {
+    const std::string& actual_text = *entry.actual_text;
+
     std::size_t begin = entry.cells_begin;
     std::size_t end   = page_cells.size();
 
@@ -2705,16 +2752,26 @@ namespace pdflib
 
     if(num_cells==0)
       {
-        LOG_S(WARNING) << "skipping /ActualText ('" << entry.actual_text
+        LOG_S(WARNING) << "skipping /ActualText ('" << actual_text.substr(0, 80)
                        << "'): no text cells in marked-content span (non-text content)";
         return;
       }
 
-    std::vector<std::string> chars = utils::string::split_unicode_characters(entry.actual_text);
-
-    if(chars.size() > std::max<std::size_t>(8, 4*num_cells))
+    // A UTF-8 character has at most 4 bytes, so the byte count alone rejects a
+    // long string that many spans name, before each of them splits it.
+    const std::size_t max_chars = std::max<std::size_t>(8, 4*num_cells);
+    if(actual_text.size() > 4*max_chars)
       {
-        LOG_S(WARNING) << "ignoring /ActualText ('" << entry.actual_text
+        LOG_S(WARNING) << "ignoring /ActualText of " << actual_text.size()
+                       << " bytes: implausible for a span of " << num_cells << " cell(s)";
+        return;
+      }
+
+    std::vector<std::string> chars = utils::string::split_unicode_characters(actual_text);
+
+    if(chars.size() > max_chars)
+      {
+        LOG_S(WARNING) << "ignoring /ActualText ('" << actual_text
                        << "'): " << chars.size() << " character(s) is implausible for a span of "
                        << num_cells << " cell(s)";
         return;
@@ -2775,7 +2832,7 @@ namespace pdflib
     // hyphenation): the first cell carries the full replacement string and the
     // union of the span geometry, the remaining cells are removed
     LOG_S(INFO) << "/ActualText substitution: " << num_cells << " cell(s) -> '"
-                << entry.actual_text << "'";
+                << actual_text << "'";
 
     // A zero-advance mark painted before its base letter has no
     // baseline direction; anchor the span on the widest glyph instead.
@@ -2857,7 +2914,7 @@ namespace pdflib
           }
       }
 
-    first.text = entry.actual_text;
+    first.text = actual_text;
     first.left_to_right = (not utils::string::is_right_to_left(first.text));
 
     page_cells.erase(page_cells.begin()+(begin+1), page_cells.begin()+end);
