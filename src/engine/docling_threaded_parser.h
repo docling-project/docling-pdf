@@ -155,8 +155,9 @@ namespace docling
           {
             result.success = false;
             result.error_category = pdflib::page_error_category(std::current_exception());
+            // The document key is internal, so the message names only the 1-based page.
             result.error_message = "Error decoding page " + std::to_string(page_number + 1)
-              + " of " + doc_key + ": " + exc.what();
+              + ": " + exc.what();
           }
 
         publish_result(std::move(result));
