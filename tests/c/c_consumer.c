@@ -137,6 +137,8 @@ static int read_fixture(const char* path, const char* table, int editor)
 {
     char line[4096];
     int lineno = 0;
+    const int start = nrows; /* rows is shared by all tables: this table's rows begin here */
+    int read_error;
     FILE* f = fopen(path, "r");
     if (f == NULL) {
         fprintf(stderr, "cannot open %s\n", path);
@@ -163,8 +165,13 @@ static int read_fixture(const char* path, const char* table, int editor)
             }
             *p++ = '\0';
         }
-        if (nf != 5 || nrows == MAX_ROWS) {
+        if (nf != 5) {
             fprintf(stderr, "%s:%d: expected 5 tab-separated fields\n", path, lineno);
+            fclose(f);
+            return 0;
+        }
+        if (nrows == MAX_ROWS) {
+            fprintf(stderr, "%s:%d: more than %d rows in all tables; raise MAX_ROWS\n", path, lineno, MAX_ROWS);
             fclose(f);
             return 0;
         }
@@ -186,8 +193,17 @@ static int read_fixture(const char* path, const char* table, int editor)
         r->nexp = split(fields[3], r->exp, r->expn);
         r->tol = split(fields[4], tolstr, tol) ? tol[0] : 0.0;
     }
+    read_error = ferror(f);
     fclose(f);
-    return nrows > 0;
+    if (read_error) {
+        fprintf(stderr, "%s: read error\n", path);
+        return 0;
+    }
+    if (nrows == start) {
+        fprintf(stderr, "%s: no rows\n", path);
+        return 0;
+    }
+    return 1;
 }
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -3836,7 +3852,9 @@ int main(int argc, char** argv)
     }
 
     if (argc > 3 && strcmp(argv[3], "locale") == 0) {
-        const char* name = setlocale(LC_ALL, "");
+        /* by name: the Windows CRT does not read LC_ALL from the environment for setlocale(LC_ALL, "") */
+        const char* requested = getenv("LC_ALL");
+        const char* name = setlocale(LC_ALL, requested != NULL ? requested : "");
         if (name == NULL || strcmp(localeconv()->decimal_point, ",") != 0) {
             fprintf(stderr, "no comma-decimal locale in the environment; skipping\n");
             return 77;
