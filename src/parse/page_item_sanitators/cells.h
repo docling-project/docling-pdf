@@ -1475,25 +1475,21 @@ namespace pdflib
     auto is_horizontal = [](const page_item<PAGE_CELL>& c) {
       return c.has_text_placement and c.writing_axis_x > 0.999;
     };
-    auto starts_leftward_run = [&](const line_run& run,
-                                   const page_item<PAGE_CELL>& prev,
+    // The open run's glyphs that are not spaces: how many there are, the
+    // smallest origin among them, and the origin of the one before the last.
+    // Kept while the run grows, so that a glyph does not walk the run again.
+    std::size_t open_glyphs = 0;
+    double open_left = std::numeric_limits<double>::infinity();
+    double open_last_origin = 0.0, open_before_origin = 0.0;
+    auto starts_leftward_run = [&](const page_item<PAGE_CELL>& prev,
                                    const page_item<PAGE_CELL>& next) {
       if(prev.left_to_right or next.left_to_right or
          not is_horizontal(prev) or not is_horizontal(next))
         {
           return false;
         }
-      const page_item<PAGE_CELL>* before = nullptr;
-      double run_left = std::numeric_limits<double>::infinity();
-      bool seen_prev = false;
-      for(auto itr = run.cells.rbegin(); itr != run.cells.rend(); ++itr)
-        {
-          if(is_semantic_space(*itr)) { continue; }
-          run_left = std::min(run_left, itr->text_origin_x);
-          if(not seen_prev) { seen_prev = true; continue; }
-          if(before == nullptr) { before = &*itr; }
-        }
-      if(before == nullptr or prev.text_origin_x <= before->text_origin_x)
+      const double run_left = open_left;
+      if(open_glyphs < 2 or prev.text_origin_x <= open_before_origin)
         {
           return false; // the run is not painted left to right
         }
@@ -1565,7 +1561,7 @@ namespace pdflib
           }
         if(previous_visible != nullptr and
            (not continues_line(*previous_visible, cell) or
-            starts_leftward_run(runs.back(), *previous_visible, cell) or
+            starts_leftward_run(*previous_visible, cell) or
             (split_overprints and restarts_at_same_glyph(*previous_visible, cell))))
           {
             std::size_t source_begin = i;
@@ -1605,9 +1601,15 @@ namespace pdflib
             // spaces before the first glyph separate no words of the run, so
             // they leave its word-gap measure (has_semantic_spaces) alone
             runs.back().cells = std::move(leading_spaces);
+            open_glyphs = 0;
+            open_left = std::numeric_limits<double>::infinity();
           }
         runs.back().cells.push_back(cell);
         runs.back().source_end = i + 1;
+        ++open_glyphs;
+        open_left = std::min(open_left, cell.text_origin_x);
+        open_before_origin = open_last_origin;
+        open_last_origin = cell.text_origin_x;
       }
 
     if(split_overprints) { return runs; }
