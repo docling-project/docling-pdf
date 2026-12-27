@@ -9,6 +9,7 @@ it, and sometimes paints the runs of one line out of order. The runs of a line
 must be joined, without a word boundary between two runs that touch.
 """
 
+import time
 from typing import NamedTuple
 
 import pytest
@@ -43,6 +44,7 @@ GLYPHS = {
     "9": ("0039", 500),
     "/": ("002F", 500),
     " ": ("0020", 500),
+    "x": ("0078", 500),  # Latin x
 }
 
 
@@ -178,3 +180,27 @@ def test_small_label_next_to_large_text_stays_apart():
     page = _parse([(30, 160, 40, "28"), (10, 150, 42.5, "19")])
     texts = sorted(cell.text for cell in page.textline_cells)
     assert texts == sorted([_text("28"), _text("19")])
+
+
+def _best_parse_time(codes: str) -> tuple[float, Cells]:
+    """Parses one line of `codes` three times; returns the shortest time and the cells."""
+    best = float("inf")
+    for _ in range(3):
+        start = time.perf_counter()
+        # a font size of 0.04 makes each glyph 0.02 wide, so the line stays on the page
+        page = _parse([(0.04, 10, 50, codes)])
+        best = min(best, time.perf_counter() - start)
+    return best, page
+
+
+def test_long_rtl_line_takes_no_longer_than_a_latin_line():
+    # The check for a run that Word starts on the left walked the whole open
+    # run for each right-to-left glyph (#616). A line of 6,000 Arabic letters
+    # then took some fifty times as long as the same line of Latin letters,
+    # and four times as long for each doubling of its length.
+    count = 6000
+    latin_time, latin = _best_parse_time("x" * count)
+    arabic_time, arabic = _best_parse_time("s" * count)
+    assert [cell.text for cell in latin.textline_cells] == ["x" * count]
+    assert [cell.text for cell in arabic.textline_cells] == [_text("s" * count)]
+    assert arabic_time < 5 * latin_time
