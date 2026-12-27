@@ -2742,10 +2742,7 @@ namespace pdflib
           }
         for(uint32_t c : cps)
           {
-            if((c >= 0x0300 && c <= 0x036F) || (c >= 0x0610 && c <= 0x061A) ||
-               (c >= 0x064B && c <= 0x065F) || c == 0x0670 ||
-               (c >= 0x06D6 && c <= 0x06ED && c != 0x06DD && c != 0x06DE &&
-                c != 0x06E5 && c != 0x06E6 && c != 0x06E9))
+            if(utils::string::is_combining_mark_char(c))
               {
                 has_mark = true;
               }
@@ -2826,8 +2823,13 @@ namespace pdflib
         // cell: zero-advance overlay glyphs (composed accents) trail *behind*
         // the base letter. Projection onto the baseline keeps rotated text
         // oriented correctly.
+        // A mark does not move the cursor. Its edge can stand above or below
+        // the letter, where the next glyph on the line would not meet it.
+        const bool moves_cursor = not cell.has_text_placement or
+          std::hypot(cell.text_advance_x - cell.text_origin_x,
+                     cell.text_advance_y - cell.text_origin_y) > 1.e-6;
         double proj = cell.r_x1*dir_x + cell.r_y1*dir_y;
-        if(proj>max_proj)
+        if(moves_cursor and proj>max_proj)
           {
             max_proj = proj;
 

@@ -1527,7 +1527,29 @@ namespace pdflib
       return (to_after <= tolerance or on_after <= tolerance) and from_before > tolerance;
     };
 
+    auto is_zero_width_mark = [](const page_item<PAGE_CELL>& c) {
+      if(not is_attached_mark(c, nullptr, nullptr) or
+         not utf8::is_valid(c.text.begin(), c.text.end()))
+        {
+          return false;
+        }
+      for(auto itr = c.text.begin(); itr != c.text.end();)
+        {
+          if(not utils::string::is_combining_mark_char(utf8::next(itr, c.text.end())))
+            {
+              return false;
+            }
+        }
+      return true;
+    };
+
     std::vector<line_run> runs;
+    // Two glyphs of the open run: the last one that is not a space, and the
+    // last one that is not a zero-width left-to-right mark either. They are
+    // remembered, because a walk back over the marks at every glyph costs
+    // quadratic time in the number of marks.
+    constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+    std::size_t last_visible = none, last_base = none;
     for(std::size_t i = 0; i < cells.size(); ++i)
       {
         auto& cell = cells[i];
@@ -1553,16 +1575,11 @@ namespace pdflib
             continue;
           }
 
+        // A zero-width mark painted after its letter has no trailing edge:
+        // the line goes on from the letter, not from the mark.
         const page_item<PAGE_CELL>* previous_visible = nullptr;
-        for(auto itr = runs.back().cells.rbegin();
-            itr != runs.back().cells.rend(); ++itr)
-          {
-            if(not is_semantic_space(*itr))
-              {
-                previous_visible = &*itr;
-                break;
-              }
-          }
+        if(last_base != none)         { previous_visible = &runs.back().cells[last_base]; }
+        else if(last_visible != none) { previous_visible = &runs.back().cells[last_visible]; }
         if(previous_visible != nullptr and
            (not continues_line(*previous_visible, cell) or
             starts_leftward_run(runs.back(), *previous_visible, cell) or
@@ -1605,8 +1622,11 @@ namespace pdflib
             // spaces before the first glyph separate no words of the run, so
             // they leave its word-gap measure (has_semantic_spaces) alone
             runs.back().cells = std::move(leading_spaces);
+            last_visible = last_base = none;
           }
         runs.back().cells.push_back(cell);
+        last_visible = runs.back().cells.size() - 1;
+        if(not (cell.left_to_right and is_zero_width_mark(cell))) { last_base = last_visible; }
         runs.back().source_end = i + 1;
       }
 
@@ -2839,7 +2859,10 @@ namespace pdflib
                    is_attached_mark(cell, previous_visible, next_visible) and
                    word_baselines_compatible(*previous_visible, cell))
                   {
-                    if(next_visible == nullptr or mark_lies_on(cell, previous_visible))
+                    // In left-to-right text a mark that lies on neither glyph
+                    // belongs to the letter painted before it.
+                    if(next_visible == nullptr or mark_lies_on(cell, previous_visible) or
+                       (cell.left_to_right and not mark_lies_on(cell, next_visible)))
                       {
                         word_spans.back().second = index + 1;
                         continue;

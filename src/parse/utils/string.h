@@ -391,6 +391,9 @@ namespace utils
         ch == 0x06E7 || ch == 0x06E8 ||
         (ch >= 0x06EA && ch <= 0x06ED) ||
         (ch >= 0x08D3 && ch <= 0x08FF && ch != 0x08E2) ||  // Arabic Extended-A marks
+        ch == 0x0E31 ||                    // Thai mai han-akat
+        (ch >= 0x0E34 && ch <= 0x0E3A) ||  // Thai vowel signs above and below, phinthu
+        (ch >= 0x0E47 && ch <= 0x0E4E) ||  // Thai tone marks and other signs above
         (ch >= 0x1AB0 && ch <= 0x1AFF) ||  // combining diacritical marks extended
         (ch >= 0x1DC0 && ch <= 0x1DFF) ||  // combining diacritical marks supplement
         (ch >= 0x20D0 && ch <= 0x20FF) ||  // combining marks for symbols
