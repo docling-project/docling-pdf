@@ -153,3 +153,10 @@ def test_mark_beside_its_letter_stays_in_the_word_before():
     page = _parse("[(PUTND) -150 (E) -3000 (N)] TJ")
     words = page.cells(dp.CellKind.word_cells).text()
     assert words == [_text("PUTNDE"), _text("N")]
+
+
+def test_mark_beside_its_letter_before_a_space_stays_in_the_word_before():
+    # the same mark with a space and a word after it, in one line
+    page = _parse("[(PUTND) -150 (E) 150 ( N)] TJ")
+    words = page.cells(dp.CellKind.word_cells).text()
+    assert words == [_text("PUTNDE"), _text("N")]
