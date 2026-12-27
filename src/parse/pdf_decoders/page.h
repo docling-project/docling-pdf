@@ -161,6 +161,7 @@ namespace pdflib
     QPDFObjectHandle qpdf_shadings;
     QPDFObjectHandle qpdf_patterns;
     QPDFObjectHandle qpdf_xobjects;
+    QPDFObjectHandle qpdf_properties = QPDFObjectHandle::newNull();
 
     // Debug-only: populated when config.populate_json_objects is true
     nlohmann::json json_page;
@@ -593,6 +594,13 @@ namespace pdflib
       {
         LOG_S(WARNING) << "page does not have any xobjects!";
       }
+
+    // The property lists that BDC operands name (ISO 32000-2, 14.6.2). Each
+    // BDC looks up its own name, so nothing is decoded here.
+    if(qpdf_resources.hasKey("/Properties"))
+      {
+        qpdf_properties = qpdf_resources.getKey("/Properties");
+      }
   }
 
   void pdf_decoder<PAGE>::decode_grphs()
@@ -666,6 +674,7 @@ namespace pdflib
                                        page_xobjects,
                                        instructions,
                                        timings);
+    stream_decoder.set_property_lists({qpdf_properties});
 
     const double attributed_before = timings.attributed_total();
     std::vector<qpdf_stream_instruction> parameters;
@@ -1248,7 +1257,7 @@ namespace pdflib
     //
     // The color spaces, graphics states and shadings chain the same way:
     // AP /Resources/ColorSpace → page, AP /Resources/ExtGState → page,
-    // AP /Resources/Shading → page.
+    // AP /Resources/Shading → page, AP /Resources/Properties → page.
     //
     // No re-parsing: page_fonts and acroform_fonts are already populated.
     //
@@ -1260,6 +1269,7 @@ namespace pdflib
     auto ap_shadings = std::make_shared<pdf_resource<PAGE_SHADINGS>>(page_shadings);
     auto ap_patterns = std::make_shared<pdf_resource<PAGE_PATTERNS>>(page_patterns);
     auto ap_xobjects = page_xobjects;
+    std::vector<QPDFObjectHandle> ap_property_lists = {qpdf_properties};
     auto ap_dict = ap_stream.getDict();
     if(ap_dict.isDictionary() and ap_dict.hasKey("/Resources"))
       {
@@ -1287,6 +1297,10 @@ namespace pdflib
             auto ap_xobject_dict = ap_resources.getKey("/XObject");
             ap_xobjects->set(ap_xobject_dict, timings,
                              page_config.keep_bitmaps and page_config.extract_bitmap_pixels);
+          }
+        if(ap_resources.isDictionary() and ap_resources.hasKey("/Properties"))
+          {
+            ap_property_lists.insert(ap_property_lists.begin(), ap_resources.getKey("/Properties"));
           }
         if(ap_resources.isDictionary() and ap_resources.hasKey("/Shading"))
           {
@@ -1322,6 +1336,7 @@ namespace pdflib
                                        ap_xobjects,
                                        ap_instructions,
                                        timings);
+    stream_decoder.set_property_lists(std::move(ap_property_lists));
 
     // An appearance stream is a form XObject in its own space. What maps it
     // onto the page is /Matrix followed by the matrix that fits the

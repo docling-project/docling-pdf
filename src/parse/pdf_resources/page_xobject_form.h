@@ -16,6 +16,7 @@ namespace pdflib
     const static inline std::string SHADINGS_KEY = "/Shading";
     const static inline std::string PATTERNS_KEY = "/Pattern";
     const static inline std::string XOBJS_KEY = "/XObject";
+    const static inline std::string PROPERTIES_KEY = "/Properties";
     
   public:
 
@@ -46,12 +47,17 @@ namespace pdflib
     bool has_transparency_group() const;
     bool has_xobjects() const;
 
+    // Property lists that a `/Tag /Name BDC` in the form's content names
+    // (ISO 32000-2, 14.6.2).
+    bool has_properties() const;
+
     QPDFObjectHandle get_fonts() const;
     QPDFObjectHandle get_grphs() const;
     QPDFObjectHandle get_colorspaces() const;
     QPDFObjectHandle get_shadings() const;
     QPDFObjectHandle get_patterns() const;
     QPDFObjectHandle get_xobjects() const;
+    QPDFObjectHandle get_properties() const;
 
     // Copy the handle; the owning QPDF document must outlive parsing.
     QPDFObjectHandle get_stream() const;
@@ -258,6 +264,24 @@ namespace pdflib
       }
 
     // LOG_S(WARNING) << "no '/XObject' key detected in xobject dict";
+    return QPDFObjectHandle::newNull();
+  }
+
+  bool pdf_resource<PAGE_XOBJECT_FORM>::has_properties() const
+  {
+    QPDFObjectHandle qpdf_xobject_dict_ = qpdf_xobject_dict;
+    return qpdf_xobject_dict_.hasKey(RESOURCES_KEY) and
+           qpdf_xobject_dict_.getKey(RESOURCES_KEY).hasKey(PROPERTIES_KEY);
+  }
+
+  QPDFObjectHandle pdf_resource<PAGE_XOBJECT_FORM>::get_properties() const
+  {
+    if(has_properties())
+      {
+        QPDFObjectHandle qpdf_xobject_dict_ = qpdf_xobject_dict;
+        return qpdf_xobject_dict_.getKey(RESOURCES_KEY).getKey(PROPERTIES_KEY);
+      }
+
     return QPDFObjectHandle::newNull();
   }
 

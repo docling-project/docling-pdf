@@ -13,6 +13,7 @@ from tests.pdf_builder import (
     content_stream,
     marked_content,
     parse_results,
+    stream_object,
     structure_bbox,
     structure_elements,
     structure_tree,
@@ -145,6 +146,65 @@ def test_cells_carry_innermost_mcid_and_artifact_type():
 
     # artifact cells are not real content: no MCID
     assert all(tag.mcid < 0 for tag in tags.values() if tag.artifact_type)
+
+
+def test_named_property_lists_tag_cells():
+    """`/Tag /Name BDC` takes its properties from the /Properties resource (14.6.2):
+    in a form XObject or an appearance from its own first, then from the page's."""
+
+    def text(tag: str, name: str, y: int, word: str) -> str:
+        return f"/{tag} /{name} BDC BT /F1 10 Tf 20 {y} Td ({word}) Tj ET EMC\n"
+
+    def form(entries: str, properties: str, content: str) -> bytes:
+        return stream_object(
+            f"/Type /XObject /Subtype /Form {entries} "
+            f"/Resources << /Font << /F1 5 0 R >> /Properties << {properties} >> >>",
+            content.encode("latin-1"),
+        )
+
+    objects: list[Object] = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> /XObject << /Fx 7 0 R >> "
+        "/Properties << /MC0 6 0 R /MC1 << /MCID 1 >> "
+        "/MC2 << /Type /Pagination /Subtype /Footer >> >> >> /Annots [8 0 R] >>",
+        content_stream(
+            text("P", "MC0", 180, "Page")
+            + text("Artifact", "MC2", 20, "Footer")
+            + text("P", "Missing", 160, "Untagged")
+            + "/Fx Do\n"
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        # 6 a property list is usually an indirect object
+        "<< /MCID 0 >>",
+        # 7 the form's own /MC0 hides the page's
+        form(
+            "/BBox [0 0 200 200]",
+            "/MC0 << /MCID 7 >>",
+            text("P", "MC0", 140, "Form") + text("P", "MC1", 120, "Caller"),
+        ),
+        "<< /Type /Annot /Subtype /FreeText /F 4 /Rect [0 0 200 200] "
+        "/DA (/F1 10 Tf 0 g) /Contents (Note) /AP << /N 9 0 R >> >>",
+        form(
+            "/BBox [0 0 200 200]",
+            "/MC0 << /MCID 9 >>",
+            text("P", "MC0", 100, "Note"),
+        ),
+    ]
+    tags = marked_content(parse_results(build_pdf(objects))[1].page)
+
+    words: dict[tuple, str] = {}
+    for tag in tags:
+        key = (tag.mcid, tag.artifact_type, tag.artifact_subtype)
+        words[key] = words.get(key, "") + tag.text
+    assert words == {
+        (0, None, None): "Page",
+        (-1, "/Pagination", "/Footer"): "Footer",
+        (7, None, None): "Form",
+        (1, None, None): "Caller",
+        (9, None, None): "Note",
+    }
 
 
 def test_untagged_document_has_no_structure():
