@@ -143,26 +143,7 @@ namespace pdflib
   bool pdf_state<GLOBAL>::verify(std::vector<qpdf_stream_instruction>& instructions,
                                  std::size_t num_instr, std::string name)
   {
-    if(instructions.size()==num_instr)
-      {
-        return true;
-      }
-
-    if(instructions.size()>num_instr)
-      {
-        LOG_S(ERROR) << "#-instructions " << instructions.size()
-                     << " exceeds expected value " << num_instr << " for "
-                     << __FUNCTION__;
-        LOG_S(ERROR) << " => we can continue but might have incorrect results!";
-
-        return true;
-      }
-
-    LOG_S(ERROR) << "#-instructions " << instructions.size()
-                 << " does not match expected value " << num_instr << " for "
-                 << __FUNCTION__;
-
-    return false;
+    return verify_operand_count(instructions, num_instr, name);
   }
 
   void pdf_state<GLOBAL>::cm(std::vector<qpdf_stream_instruction>& instructions)

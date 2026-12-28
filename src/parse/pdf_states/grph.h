@@ -465,33 +465,7 @@ namespace pdflib
   bool pdf_state<GRPH>::verify(std::vector<qpdf_stream_instruction>& instructions,
 			       std::size_t num_instr, std::string name)
   {
-    if(instructions.size()==num_instr)
-      {
-	return true;
-      }
-
-    if(instructions.size()>num_instr)
-      {
-        const std::size_t excess = instructions.size() - num_instr;
-        LOG_S(WARNING) << "#-instructions " << instructions.size()
-                       << " exceeds expected value " << num_instr << " for "
-                       << name;
-        LOG_S(WARNING) << " => ignoring " << excess
-                       << " leading operand(s)";
-        instructions.erase(instructions.begin(),
-                           instructions.begin() + excess);
-	
-	return true;
-      }
-
-    // Too few operands: skip the operator rather than end the page; see
-    // pdf_state<TEXT>::verify.
-    LOG_S(ERROR) << "#-instructions " << instructions.size()
-                 << " does not match expected value " << num_instr
-                 << " for PDF operation: " << name
-                 << " => skipping the operator";
-
-    return false;
+    return verify_operand_count(instructions, num_instr, name);
   }
 
   std::array<int, 3> pdf_state<GRPH>::gray_to_rgb(double gray)

@@ -247,31 +247,7 @@ namespace pdflib
   bool pdf_state<TEXT>::verify(std::vector<qpdf_stream_instruction>& instructions,
                                std::size_t num_instr, std::string name)
   {
-    if(instructions.size()==num_instr)
-      {
-        return true;
-      }
-
-    if(instructions.size()>num_instr)
-      {
-        LOG_S(ERROR) << "#-instructions " << instructions.size()
-                     << " exceeds expected value " << num_instr << " for "
-                     << name;
-        LOG_S(ERROR) << " => we can continue but might have incorrect results!";
-
-        return true;
-      }
-
-    // Too few operands: one damaged operator is not a reason to drop the
-    // rest of the page (a bit-flipped Flate stream leaves tokens such as
-    // `Tj41.749` behind, and the `Tw` that follows arrives with nothing).
-    // Skip the operator, as other readers do, and carry on.
-    LOG_S(ERROR) << "#-instructions " << instructions.size()
-                 << " does not match expected value " << num_instr
-                 << " for PDF operation: " << name
-                 << " => skipping the operator";
-
-    return false;
+    return verify_operand_count(instructions, num_instr, name);
   }
 
   void pdf_state<TEXT>::BT()
