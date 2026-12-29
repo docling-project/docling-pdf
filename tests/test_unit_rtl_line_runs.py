@@ -178,3 +178,16 @@ def test_small_label_next_to_large_text_stays_apart():
     page = _parse([(30, 160, 40, "28"), (10, 150, 42.5, "19")])
     texts = sorted(cell.text for cell in page.textline_cells)
     assert texts == sorted([_text("28"), _text("19")])
+
+
+@pytest.mark.parametrize("pitch", [11, 10.5])
+def test_stacked_short_lines_stay_apart(pitch):
+    # Browsers set some fonts with a line height a little below the height of
+    # the glyph box, so the boxes of two lines overlap by a fraction of a
+    # point. The second line starts one short line to the right of the end of
+    # the first, as close as the next word of the same line would be.
+    page = _parse([(12, 100, 70, "dnk"), (12, 100, 70 - pitch, "At")])
+    assert [cell.text for cell in page.textline_cells] == [_text("knd"), _text("tA")]
+    assert sorted(cell.text for cell in page.word_cells) == sorted(
+        [_text("knd"), _text("tA")]
+    )

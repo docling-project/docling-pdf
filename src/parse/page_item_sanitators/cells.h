@@ -1450,6 +1450,29 @@ namespace pdflib
       {
         return false;
       }
+
+    // Stacked right-to-left lines can overlap vertically by a fraction of a
+    // point. The jump from the left end of one line to the right start of the
+    // next then looks like a small forward gap, so a cell whose baseline moved
+    // by most of a line height and whose box barely overlaps the previous one
+    // starts a new line.
+    if((not lhs.left_to_right or not rhs.left_to_right) and
+       lhs.has_text_placement and rhs.has_text_placement)
+      {
+        const double baseline_offset = std::abs(
+          (rhs.text_origin_y - lhs.text_origin_y) * lux -
+          (rhs.text_origin_x - lhs.text_origin_x) * luy);
+        const double box_height = std::min(
+          std::hypot(lhs.r_x3 - lhs.r_x0, lhs.r_y3 - lhs.r_y0),
+          std::hypot(rhs.r_x3 - rhs.r_x0, rhs.r_y3 - rhs.r_y0));
+        if(box_height > 1.e-6 and
+           baseline_offset > 0.6 * box_height and
+           facing_edge_overlap(lhs, rhs) < 0.25 * box_height)
+          {
+            return false;
+          }
+      }
+
     return -layout_scale <= gap and gap <= 4.0 * layout_scale;
   }
 
