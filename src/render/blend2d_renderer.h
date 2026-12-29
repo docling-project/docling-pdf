@@ -4531,7 +4531,8 @@ namespace pdflib
       gctx.end();
     }
 
-    // 2. Coverage of the group's /BBox: beyond it the backdrop shows.
+    // 2. Coverage of the group's /BBox: beyond it the backdrop shows. Without
+    //    a /BBox the group covers the whole canvas.
     BLImage inside;
     if (inside.create(w, h, BL_FORMAT_A8) != BL_SUCCESS)
       {
@@ -4541,14 +4542,20 @@ namespace pdflib
       }
 
     {
-      const std::array<double, 8>& q = mask.get_bbox_quad();
       BLPath quad;
-      quad.move_to(canvas_x(q[0]), canvas_y(q[1]));
-      for (int c = 1; c < 4; c++)
+      if (const std::optional<std::array<double, 8>>& q = mask.get_bbox_quad())
         {
-          quad.line_to(canvas_x(q[2 * c]), canvas_y(q[2 * c + 1]));
+          quad.move_to(canvas_x((*q)[0]), canvas_y((*q)[1]));
+          for (int c = 1; c < 4; c++)
+            {
+              quad.line_to(canvas_x((*q)[2 * c]), canvas_y((*q)[2 * c + 1]));
+            }
+          quad.close();
         }
-      quad.close();
+      else
+        {
+          quad.add_rect(0, 0, w, h);
+        }
 
       if (not rasterize_path_to_a8(inside, quad, BL_FILL_RULE_NON_ZERO))
         {

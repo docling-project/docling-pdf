@@ -259,6 +259,33 @@ def test_outside_the_bbox_the_backdrop_shows():
     _assert_color(_pixel(image, 125, 50), RED, "outside the bbox")
 
 
+@pytest.mark.parametrize("subtype", ["Luminosity", "Alpha"])
+@pytest.mark.parametrize(
+    "bbox",
+    ["", "/BBox [0 0 /Oops 100]", "/BBox [0 0 0 0]", "/BBox [100 0 100 100]"],
+    ids=["missing", "not-a-number", "zero-area", "zero-width"],
+)
+def test_group_without_a_usable_bbox_does_not_hide_the_paint(bbox: str, subtype: str):
+    """The mask was cut to an empty box, so the masked box vanished. Without a
+    /BBox the group's own content decides: opaque on the left, nothing painted
+    on the right."""
+    pdf = _build_pdf(
+        MASKED_BOX,
+        "/ExtGState << /G1 5 0 R >>",
+        [
+            f"<< /SMask << /S /{subtype} /G 6 0 R >> >>",
+            _stream(
+                f"/Type /XObject /Subtype /Form {bbox} "
+                "/Group << /S /Transparency /CS /DeviceGray >>",
+                f"1 g 0 0 {PAGE_WIDTH // 2} {PAGE_HEIGHT} re f",
+            ),
+        ],
+    )
+    image = _render(pdf)
+    _assert_color(_pixel(image, 75, 50), BLUE, "under the group's content")
+    _assert_color(_pixel(image, 125, 50), RED, "beside the group's content")
+
+
 def test_bc_sets_the_backdrop():
     """With /BC white, beyond the /BBox the mask is fully opaque."""
     pdf = _build_pdf(

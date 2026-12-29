@@ -23,7 +23,7 @@ namespace pdflib
                           bool luminosity,
                           std::array<int, 3> backdrop_rgb,
                           std::vector<uint8_t> transfer,
-                          std::array<double, 8> bbox_quad):
+                          std::optional<std::array<double, 8>> bbox_quad):
       key_(std::move(key)),
       luminosity_(luminosity),
       backdrop_rgb_(backdrop_rgb),
@@ -42,7 +42,6 @@ namespace pdflib
       key_(outer->get_key() + "*" + inner->get_key()),
       luminosity_(true),
       backdrop_rgb_({0, 0, 0}),
-      bbox_quad_({}),
       outer_(std::move(outer)),
       inner_(std::move(inner))
     {}
@@ -63,7 +62,8 @@ namespace pdflib
     const std::vector<uint8_t>& get_transfer() const { return transfer_; }
 
     // The group's /BBox as four page-space corners (x0, y0, ..., x3, y3).
-    const std::array<double, 8>& get_bbox_quad() const { return bbox_quad_; }
+    // Empty when the group has no usable /BBox: nothing then bounds the mask.
+    const std::optional<std::array<double, 8>>& get_bbox_quad() const { return bbox_quad_; }
 
     // The group's content, as instructions in page space.
     pdf_render_instructions&       get_group()       { return group_; }
@@ -80,7 +80,7 @@ namespace pdflib
     bool                  luminosity_;
     std::array<int, 3>    backdrop_rgb_;
     std::vector<uint8_t>  transfer_;
-    std::array<double, 8> bbox_quad_;
+    std::optional<std::array<double, 8>> bbox_quad_;
 
     pdf_render_instructions group_;
 

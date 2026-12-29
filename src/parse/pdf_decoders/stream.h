@@ -2484,16 +2484,27 @@ namespace pdflib
           fm[4] * ctm[0] + fm[5] * ctm[3] + ctm[6],
           fm[4] * ctm[1] + fm[5] * ctm[4] + ctm[7]};
 
-        // the /BBox corners in page space: outside them the backdrop shows
+        // The /BBox corners in page space: outside them the backdrop shows.
+        // A box that is missing, malformed or without area does not bound the
+        // mask, which would hide everything painted under it.
         const std::array<double, 4> bbox = form.get_bbox();
-        const double xs[4] = {bbox[0], bbox[2], bbox[2], bbox[0]};
-        const double ys[4] = {bbox[1], bbox[1], bbox[3], bbox[3]};
-
-        std::array<double, 8> quad{};
-        for(int c = 0; c < 4; c++)
+        std::optional<std::array<double, 8>> quad;
+        if(form.has_bbox() and bbox[0] != bbox[2] and bbox[1] != bbox[3])
           {
-            quad[2 * c]     = matrix[0] * xs[c] + matrix[2] * ys[c] + matrix[4];
-            quad[2 * c + 1] = matrix[1] * xs[c] + matrix[3] * ys[c] + matrix[5];
+            const double xs[4] = {bbox[0], bbox[2], bbox[2], bbox[0]};
+            const double ys[4] = {bbox[1], bbox[1], bbox[3], bbox[3]};
+
+            quad.emplace();
+            for(int c = 0; c < 4; c++)
+              {
+                (*quad)[2 * c]     = matrix[0] * xs[c] + matrix[2] * ys[c] + matrix[4];
+                (*quad)[2 * c + 1] = matrix[1] * xs[c] + matrix[3] * ys[c] + matrix[5];
+              }
+          }
+        else
+          {
+            LOG_S(WARNING) << "ExtGState " << spec.key
+                           << ": soft mask group has no usable /BBox, the mask is not bounded";
           }
 
         auto mask = std::make_shared<soft_mask_instruction>(spec.key,
