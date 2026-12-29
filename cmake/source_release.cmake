@@ -53,6 +53,7 @@ endif()
 
 # 2. The picked files git tracks (no build folders or local files), and the conformance fixtures, which live in
 # the regression dataset (fetched here, so the release's ctests run offline), staged under <name>/ with vendor/.
+set(DPDF_FIXTURES_STRICT ON)  # refuse a locally edited fixture in a release tarball
 include("${repo}/cmake/conformance_fixtures.cmake")
 execute_process(COMMAND git ls-files -- ${picked} WORKING_DIRECTORY "${repo}"
                 OUTPUT_FILE "${OUT_DIR}/files.txt" RESULT_VARIABLE rc)
@@ -62,6 +63,7 @@ endif()
 foreach(fixture IN LISTS dpdf_fixtures_names)
     file(APPEND "${OUT_DIR}/files.txt" "tests/conformance/${fixture}\n")
 endforeach()
+file(APPEND "${OUT_DIR}/files.txt" "tests/conformance/.listing.json\ntests/conformance/.hf_revision\n")
 set(stage "${OUT_DIR}/stage")
 file(REMOVE_RECURSE "${stage}")
 file(MAKE_DIRECTORY "${stage}/${name}/vendor")
