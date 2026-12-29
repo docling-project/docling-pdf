@@ -575,8 +575,8 @@ DPDF_API dpdf_status dpdf_page_encoded_image(const dpdf_page_t* page, size_t ind
                                              dpdf_encoded_image_t** out, dpdf_error_t** err);
 /* IMAGES row `index` decoded now at its stored resolution into an RGBA8 image (straight alpha: its soft mask or
  * /Mask; a stencil in its fill colour), through the renderer's colour step; nothing is cached. Needs keep_bitmaps
- * and renderable or keep_image_bytes; `index` runs to the IMAGES table's row count. UNSUPPORTED for 16 bits per
- * component (B95) and /Lab; DAMAGED when the samples do not decode. */
+ * and renderable or keep_image_bytes; `index` runs to the IMAGES table's row count. UNSUPPORTED for
+ * /Lab; DAMAGED when the samples do not decode. */
 DPDF_API dpdf_status dpdf_page_decoded_image(const dpdf_page_t* page, size_t index, dpdf_image_t** out,
                                              dpdf_error_t** err);
 DPDF_API void dpdf_page_retain(dpdf_page_t* page);

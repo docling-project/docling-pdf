@@ -2633,7 +2633,6 @@ namespace
   // is kept.
   dpdf_image* decode_page_image(const pdflib::page_item<pdflib::PAGE_IMAGE>& item)
   {
-    if(item.bits_per_component == 16) { fail(DPDF_ERR_UNSUPPORTED, "16-bit images are not decoded yet (B95, Q71)"); }
     // an array colour space is stored as its JSON text, ["/Lab", {...}]
     if(item.color_space == "/Lab" or item.color_space.rfind("[\"/Lab\"", 0) == 0)
       {

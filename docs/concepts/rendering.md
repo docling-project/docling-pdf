@@ -60,7 +60,7 @@ image's size in samples. Two calls give the image itself:
   compressed with Flate (zlib) only is encoded as JPEG, which loses some detail. Other
   images give their samples, uncompressed. Some of these bytes are not usable as files on their own: JBIG2 bytes
   come without their shared data and CCITT bytes without their parameters. The decoded image
-  gives pixels for these too; it refuses only images of 16 bits per component and Lab colour images
+  gives pixels for these too, with 8 bits per component also for 16-bit images; it refuses only Lab colour images
   ([spec §9](../api/spec.md#9-image)).
 
 ## Fonts

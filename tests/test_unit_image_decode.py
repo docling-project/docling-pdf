@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import zlib
+from io import BytesIO
 
 import pytest
+from PIL import Image
 
 from tests.pdf_builder import render_page, simple_page_pdf, stream_object
 from tests.rendering_regression import render_export
@@ -131,3 +133,67 @@ def test_subpixel_image_strips_cover_complete_pixel_rows() -> None:
     assert image.getpixel((50, 99)) == dark_rgb
     assert image.getpixel((50, 100)) == (255, 255, 255)
     assert image.getpixel((22, 98)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize(
+    ("color_space", "decode", "samples", "expected"),
+    [
+        ("/DeviceGray", None, "0000 ffff", [(0, 0, 0), (255, 255, 255)]),
+        ("/DeviceGray", None, "00ff ff00", [(0, 0, 0), (255, 255, 255)]),
+        ("/DeviceGray", "[1 0]", "0000 ffff", [(255, 255, 255), (0, 0, 0)]),
+        (
+            "/DeviceRGB",
+            None,
+            "ffff 0000 4080 0000 ffff c001",
+            [(255, 0, 64), (0, 255, 192)],
+        ),
+    ],
+    ids=["gray", "high-byte-first", "gray-decode", "rgb"],
+)
+def test_16_bit_samples_keep_their_high_byte(
+    color_space: str, decode: str | None, samples: str, expected: list[tuple]
+):
+    """A 16-bit image was read as 8-bit data, two values per sample.
+
+    The first example, black then white, was drawn black and black, and
+    `decoded_image` refused all of them.
+    """
+    decode_entry = f" /Decode {decode}" if decode is not None else ""
+    image = stream_object(
+        "/Type /XObject /Subtype /Image /Width 2 /Height 1 "
+        f"/ColorSpace {color_space} /BitsPerComponent 16{decode_entry}",
+        bytes.fromhex(samples),
+    )
+    pdf = simple_page_pdf(
+        "q 100 0 0 100 50 50 cm /Im0 Do Q",
+        resources="/XObject << /Im0 5 0 R >>",
+        extra_objects=[image],
+    )
+
+    result = render_page(pdf, scale=1.0)
+    rendered = result.get_image().convert("RGB")
+    decoded = result.page.decoded_image(0).to_pil().convert("RGB")
+
+    assert [rendered.getpixel((x, 100)) for x in (60, 140)] == expected
+    assert [decoded.getpixel((x, 0)) for x in (0, 1)] == expected
+
+
+def test_decoded_image_accepts_a_16_bit_jpeg_2000_image():
+    """The refusal read the dictionary; the codec already gives 8-bit samples."""
+    source = Image.new("L", (4, 4), 200)
+    buffer = BytesIO()
+    source.save(buffer, format="JPEG2000", irreversible=False)
+    image = stream_object(
+        "/Type /XObject /Subtype /Image /Width 4 /Height 4 "
+        "/ColorSpace /DeviceGray /BitsPerComponent 16 /Filter /JPXDecode",
+        buffer.getvalue(),
+    )
+    pdf = simple_page_pdf(
+        "q 100 0 0 100 50 50 cm /Im0 Do Q",
+        resources="/XObject << /Im0 5 0 R >>",
+        extra_objects=[image],
+    )
+
+    decoded = render_page(pdf).page.decoded_image(0).to_pil().convert("RGB")
+
+    assert decoded.getpixel((1, 1)) == (200, 200, 200)

@@ -82,7 +82,7 @@ argument have no `err` parameter.
 | 0 | `DPDF_OK` | — | — | — | — |
 | 1 | `DPDF_ERR_PASSWORD` | load: encrypted, password missing or wrong | `password` | `ErrorCategory.password` | `Password` |
 | 2 | `DPDF_ERR_DAMAGED` | the file cannot be repaired (load; a DocumentInfo section; an image's samples that do not decode, `dpdf_page_decoded_image`) | `damaged` | `ErrorCategory.damaged` | `Damaged` |
-| 3 | `DPDF_ERR_UNSUPPORTED` | a feature the reader does not implement (load; a DocumentInfo section; `dpdf_page_decoded_image` of a 16-bit or `/Lab` image) | `unsupported` | `ErrorCategory.unsupported` | `Unsupported` |
+| 3 | `DPDF_ERR_UNSUPPORTED` | a feature the reader does not implement (load; a DocumentInfo section; `dpdf_page_decoded_image` of a `/Lab` image) | `unsupported` | `ErrorCategory.unsupported` | `Unsupported` |
 | 4 | `DPDF_ERR_IO` | file missing or unreadable; asset folder missing | `io` | `ErrorCategory.io` | `Io` |
 | 5 | `DPDF_ERR_UNKNOWN` | load, page or DocumentInfo section failure without a finer category | `unknown` | `ErrorCategory.unknown` | `Unknown` |
 | 6 | `DPDF_ERR_OVER_LIMIT` | a page over a cap (5c part 1, L205 (1)): form XObjects nested deeper than 8 levels (Q104, L255), `max_num_lines`, `max_num_bitmaps` (§6.1) | `over_limit` | `ErrorCategory.over_limit` | `OverLimit` |
@@ -1247,7 +1247,7 @@ Nothing is cached.
 
 | C | C++ | Python | Rust | Parameters | Errors |
 |---|---|---|---|---|---|
-| `dpdf_page_decoded_image(const dpdf_page_t*, size_t index, dpdf_image_t** out, err)` | `Image Page::decoded_image(std::size_t) const` | `Page.decoded_image(index: int) -> Image` (GIL released) | `decoded_image(&self, usize) -> Result<Image>` | `IMAGES` row `index`; needs `keep_bitmaps` and `renderable` or `keep_image_bytes`. The indices run to the `IMAGES` table's row count (`dpdf_table_row_count`, C++ `images().size()`, Python `len(page.images())`, Rust `images()?.len()`), not `encoded_image_count`, which is `MISSING_CONTENT` without `keep_image_bytes` on a page whose images decode here (L244, IC7) | `INVALID_ARGUMENT` (NULL; `index` past the last row), `MISSING_CONTENT` (no samples kept), `UNSUPPORTED` (16 bits per component until B95 is fixed, Q71; `/Lab`, B94), `DAMAGED` (the samples do not decode), `INTERNAL` (out of memory) |
+| `dpdf_page_decoded_image(const dpdf_page_t*, size_t index, dpdf_image_t** out, err)` | `Image Page::decoded_image(std::size_t) const` | `Page.decoded_image(index: int) -> Image` (GIL released) | `decoded_image(&self, usize) -> Result<Image>` | `IMAGES` row `index`; needs `keep_bitmaps` and `renderable` or `keep_image_bytes`. The indices run to the `IMAGES` table's row count (`dpdf_table_row_count`, C++ `images().size()`, Python `len(page.images())`, Rust `images()?.len()`), not `encoded_image_count`, which is `MISSING_CONTENT` without `keep_image_bytes` on a page whose images decode here (L244, IC7) | `INVALID_ARGUMENT` (NULL; `index` past the last row), `MISSING_CONTENT` (no samples kept), `UNSUPPORTED` (`/Lab`, B94), `DAMAGED` (the samples do not decode), `INTERNAL` (out of memory) |
 | — | — | `Image.to_pil() -> PIL.Image.Image` | — | mode `RGBA` over the image's pixels, no copy (`PIL.Image.frombuffer`); the PIL image retains the native image. For rendered pages and decoded images alike; it needs Pillow, from the extra `pil` | |
 
 The colours differ from 7.28.0's Pillow path (its `PdfBitmapResource.image`) where that path decoded differently

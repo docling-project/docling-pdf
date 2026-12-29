@@ -406,7 +406,7 @@ def images_pdf() -> bytes:
 def decoded_pdf() -> bytes:
     """5c part 2 (L195 (5), Q71): the decoded-image cases images.pdf lacks. One page: a 2x1 /DeviceRGB image
     (red, green) with a 2x1 /SMask (255, 0), so the alpha is the mask; a 2x1 16-bit /DeviceGray image (black,
-    white; refused, B95); a 1x1 /Lab image (refused)."""
+    white); a 1x1 /Lab image (refused)."""
     image = "/Type /XObject /Subtype /Image"
     return build_pdf(
         [

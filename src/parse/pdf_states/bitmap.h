@@ -1140,6 +1140,30 @@ namespace pdflib
 
         const auto codec_data = image.get_codec_stream_data();
 
+        // Samples of 8 or 16 bits. A 16-bit sample is stored high byte first
+        // (ISO 32000-1, 8.9.5.2); the output has 8 bits, so that byte is kept.
+        const size_t sample_bytes = image.bits_per_component == 16 ? 2 : 1;
+        auto raw_size = [&](int w, int h) -> size_t
+          {
+            return static_cast<size_t>(w) * h * channels * sample_bytes;
+          };
+        auto copy_raw_samples = [&](Buffer& src, int w, int h)
+          {
+            const auto* raw = reinterpret_cast<const uint8_t*>(src.getBuffer());
+            const size_t size = raw_size(w, h);
+            if(sample_bytes == 1)
+              {
+                return std::make_shared<std::vector<uint8_t>>(raw, raw + size);
+              }
+
+            auto samples = std::make_shared<std::vector<uint8_t>>(size / sample_bytes);
+            for(size_t s = 0; s < samples->size(); ++s)
+              {
+                (*samples)[s] = raw[s * sample_bytes];
+              }
+            return samples;
+          };
+
         if (image.decoded_stream_data and image.decoded_stream_data->getSize() > 0)
           {
             const int w           = image.image_width;
@@ -1169,11 +1193,10 @@ namespace pdflib
               }
             else
               {
-                const size_t expected = static_cast<size_t>(w) * h * channels;
+                const size_t expected = raw_size(w, h);
                 if (src->getSize() >= expected)
                   {
-                    const auto* raw = reinterpret_cast<const uint8_t*>(src->getBuffer());
-                    pixel_data  = std::make_shared<std::vector<uint8_t>>(raw, raw + expected);
+                    pixel_data = copy_raw_samples(*src, w, h);
                     apply_decode_to_u8_samples(pixel_data, channels);
                     pixel_shape = {h, w, channels};
                   }
@@ -1582,13 +1605,12 @@ namespace pdflib
 
             const int w           = image.image_width;
             const int h           = image.image_height;
-            const size_t expected = static_cast<size_t>(w) * h * channels;
+            const size_t expected = raw_size(w, h);
             const auto src        = image.raw_stream_data;
 
             if (src->getSize() >= expected)
               {
-                const auto* raw = reinterpret_cast<const uint8_t*>(src->getBuffer());
-                pixel_data  = std::make_shared<std::vector<uint8_t>>(raw, raw + expected);
+                pixel_data  = copy_raw_samples(*src, w, h);
                 pixel_shape = {h, w, channels};
               }
             else
