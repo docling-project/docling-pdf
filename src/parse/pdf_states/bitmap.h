@@ -404,6 +404,7 @@ namespace pdflib
       image.soft_mask_width    = xobj.get_soft_mask_width();
       image.soft_mask_height   = xobj.get_soft_mask_height();
       image.soft_mask_matte    = xobj.get_soft_mask_matte();
+      image.soft_mask_from_smask = xobj.has_image_soft_mask();
 
       LOG_S(INFO) << "image with ("
 		  << image.x0 << ", " << image.y0 << ") x ("
@@ -618,7 +619,14 @@ namespace pdflib
                               source,
                               std::move(clip_state));
     binstr.set_blend_mode(grph_state.get_blend_mode());
-    binstr.set_soft_mask(grph_state.get_soft_mask_instruction());
+    // ISO 32000-1, Table 89 and 11.6.5.3: an image's own /SMask overrides
+    // the current soft mask in the graphics state, while an enclosing
+    // transparency group's soft mask and other graphics-state parameters
+    // (blend mode, constant alpha) remain in effect. Stencil /Mask streams
+    // do not override the graphics-state soft mask.
+    binstr.set_soft_mask((image.soft_mask_from_smask and not image.image_mask)
+                           ? grph_state.get_group_soft_mask()
+                           : grph_state.get_soft_mask_instruction());
     binstr.set_filters(image.filters);
     binstr.set_matte_color(image.soft_mask_matte);
 
