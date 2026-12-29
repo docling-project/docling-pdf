@@ -1838,6 +1838,7 @@ namespace pdflib
         params.decode = decode_array;
         params.has_decode = decode_present and not decode_array.empty();
         params.image_mask = image_mask;
+        params.declares_cmyk = (effective_cs == jpeg::ColorSpace::CMYK or device_n_components == 4);
 
         bool ok = jpeg::write_corrected_jpeg_from_memory(
                                                          reinterpret_cast<unsigned char const*>(codec_stream_data->getBuffer()),

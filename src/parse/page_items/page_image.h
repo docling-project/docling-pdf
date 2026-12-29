@@ -327,6 +327,7 @@ namespace pdflib
         params.decode = decode_array;
         params.has_decode = decode_present && !decode_array.empty();
         params.image_mask = image_mask;
+        params.declares_cmyk = (get_pil_mode() == "CMYK");
 
         bool ok = jpeg::write_corrected_jpeg_from_memory(
             reinterpret_cast<unsigned char const*>(encoded->getBuffer()),
@@ -539,6 +540,7 @@ namespace pdflib
             params.decode             = decode_array;
             params.has_decode         = decode_present and not decode_array.empty();
             params.image_mask         = image_mask;
+            params.declares_cmyk      = (get_pil_mode() == "CMYK");
 
             auto result = jpeg::write_corrected_jpeg_to_memory(
                 reinterpret_cast<unsigned char const*>(

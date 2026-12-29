@@ -65,6 +65,11 @@ public:
   bool has_decode = false;
   bool image_mask = false;
 
+  // The image dictionary describes four components (/DeviceCMYK, or an
+  // /ICCBased or /DeviceN space of 4), so the samples are ink once /Decode is
+  // applied. Only the functions that re-encode a JPEG read it.
+  bool declares_cmyk = false;
+
   // libjpeg's scaled-decode denominator: the DCT is inverted at 1/scale_denom
   // of full size, so the image comes back that much smaller for a fraction of
   // the work. libjpeg accepts 1..16; only the powers of two 1, 2, 4 and 8 are
@@ -228,6 +233,37 @@ inline unsigned char apply_decode_component(unsigned char v, double dmin, double
 }
 
 // ---------------------------------------------------------------------------
+// CMYK polarity of the JPEGs written here
+// ---------------------------------------------------------------------------
+// libjpeg puts an Adobe APP14 marker into every CMYK JPEG, and readers that
+// know the marker expect what Adobe applications write: 255 minus the ink.
+// ---------------------------------------------------------------------------
+inline void ink_to_adobe_samples(std::vector<unsigned char>& samples)
+{
+  for(auto& sample : samples)
+  {
+    sample = static_cast<unsigned char>(255 - sample);
+  }
+}
+
+// Whether the samples of a decoded four-component JPEG, with /Decode applied,
+// are ink. The renderer follows the same rule (see bitmap.h): the dictionary
+// decides, and only when it does not describe four components does the marker
+// of the source say that the samples are inverted. A /Decode that inverts all
+// four components flips that.
+inline bool holds_ink(jpeg_parameters const& params, bool adobe_marker)
+{
+  if(params.declares_cmyk) { return true; }
+
+  bool decode_inverts = params.has_decode and params.decode.size() >= 8;
+  for(std::size_t i = 0; decode_inverts and i < 8; ++i)
+  {
+    decode_inverts = std::abs(params.decode[i] - (i % 2 == 0 ? 1.0 : 0.0)) <= 1e-12;
+  }
+  return adobe_marker == decode_inverts;
+}
+
+// ---------------------------------------------------------------------------
 // write_corrected_jpeg_from_memory
 // ---------------------------------------------------------------------------
 // Decodes a JPEG from a raw memory buffer (as stored in a PDF stream),
@@ -365,6 +401,7 @@ inline bool write_corrected_jpeg_from_memory(
   const std::size_t h         = dinfo.output_height;
   const std::size_t stride    = w * static_cast<std::size_t>(ncomp);
   const bool        is_cmyk   = (dinfo.out_color_space == JCS_CMYK);
+  const bool        adobe     = (dinfo.saw_Adobe_marker != 0);
 
   LOG_S(INFO) << __FUNCTION__
               << ": decompressed: w=" << w << " h=" << h
@@ -450,6 +487,11 @@ inline bool write_corrected_jpeg_from_memory(
                 << " decode_empty=" << params.decode.empty()
                 << " decode_size=" << params.decode.size()
                 << " 2*ncomp=" << (2 * ncomp) << ")";
+  }
+
+  if(is_cmyk and holds_ink(params, adobe))
+  {
+    ink_to_adobe_samples(image);
   }
 
   // --- Re-encode (preserving original colour space) ----------------------
@@ -581,6 +623,7 @@ inline std::vector<unsigned char> write_corrected_jpeg_to_memory(
   const std::size_t h      = dinfo.output_height;
   const std::size_t stride = w * static_cast<std::size_t>(ncomp);
   const bool        is_cmyk = (dinfo.out_color_space == JCS_CMYK);
+  const bool        adobe   = (dinfo.saw_Adobe_marker != 0);
 
   std::vector<unsigned char> image(h * stride);
 
@@ -609,6 +652,11 @@ inline std::vector<unsigned char> write_corrected_jpeg_to_memory(
         }
       }
     }
+  }
+
+  if(is_cmyk and holds_ink(params, adobe))
+  {
+    ink_to_adobe_samples(image);
   }
 
   // --- Re-encode to memory -----------------------------------------------
@@ -744,6 +792,11 @@ inline bool write_jpeg_from_raw_pixels(
     }
   }
 
+  if(params.color_space == ColorSpace::CMYK)
+  {
+    ink_to_adobe_samples(image);
+  }
+
   // --- Encode as JPEG ------------------------------------------------------
   jpeg_compress_struct cinfo{};
   jpeg_error_longjmp cjerr{};
@@ -846,6 +899,11 @@ inline std::vector<unsigned char> write_jpeg_from_raw_pixels_to_memory(
         }
       }
     }
+  }
+
+  if(params.color_space == ColorSpace::CMYK)
+  {
+    ink_to_adobe_samples(image);
   }
 
   // --- Encode as JPEG to memory --------------------------------------------

@@ -298,6 +298,13 @@ namespace pdflib
                   (instr.get_pixel_format() == PIXEL_FORMAT_RGB)
                   ? jpeg::ColorSpace::RGB
                   : jpeg::ColorSpace::CMYK;
+                if(instr.get_pixel_format() == PIXEL_FORMAT_CMYK
+                   and instr.get_cmyk_convention() == CMYK_CONVENTION_ADOBE_INVERTED)
+                  {
+                    // the samples hold 255 minus the ink, the writer takes ink
+                    params.decode = {1, 0, 1, 0, 1, 0, 1, 0};
+                    params.has_decode = true;
+                  }
                 encoded = jpeg::write_jpeg_from_raw_pixels_to_memory(
                   reinterpret_cast<unsigned char const*>(export_data->data()),
                   export_data->size(),

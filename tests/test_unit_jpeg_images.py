@@ -18,12 +18,22 @@ statement about the samples on offer: Adobe stores 255 minus the ink.
 from __future__ import annotations
 
 import io
+import zlib
 
 import pytest
 from PIL import Image
 
-from tests.pdf_builder import render_page, simple_page_pdf, stream_object
-from tests.rendering_regression import center_color, region_image
+from tests.pdf_builder import (
+    parse_results,
+    render_page,
+    simple_page_pdf,
+    stream_object,
+)
+from tests.rendering_regression import (
+    center_color,
+    page_bitmap_artifacts,
+    region_image,
+)
 
 # The image covers the middle 100x100 points of a 200x200 page; this box sits
 # well inside it. (left, top, right, bottom) in points from the top-left.
@@ -100,3 +110,119 @@ def test_mismatched_colorspace_reads_adobe_polarity(
         f"{what} rendered as {rendered}; the four bytes of an Adobe JPEG under "
         "a three-component /ColorSpace hold 255 minus the ink"
     )
+
+
+# --- the encoded bytes of a CMYK image ---------------------------------------
+
+RED_INK = (0, 255, 255, 0)
+INVERTED_INK = (255, 0, 0, 255)
+INVERTS = " /Decode [1 0 1 0 1 0 1 0]"
+ICC_4 = stream_object("/N 4 /Alternate /DeviceCMYK", b"no profile")
+TINT_4 = stream_object(
+    "/FunctionType 4 /Domain [0 1 0 1 0 1 0 1] /Range [0 1 0 1 0 1 0 1]", b"{}"
+)
+DEVICE_N_4 = "[/DeviceN [/Cyan /Magenta /Yellow /Black] /DeviceCMYK 6 0 R]"
+
+
+def cmyk_page(
+    colorspace: str, filter_name: str, payload: bytes, decode: str, *extra: bytes
+) -> bytes:
+    """One 16x16 image over the middle of a 200x200 page."""
+    image = stream_object(
+        "/Type /XObject /Subtype /Image /Width 16 /Height 16 "
+        f"/ColorSpace {colorspace} /BitsPerComponent 8 /Filter {filter_name}{decode}",
+        payload,
+    )
+    return simple_page_pdf(
+        "q\n100 0 0 100 50 50 cm\n/Im0 Do\nQ\n",
+        resources="/XObject << /Im0 5 0 R >>",
+        extra_objects=[image, *extra],
+    )
+
+
+def flate(samples: tuple[int, int, int, int]) -> bytes:
+    return zlib.compress(bytes(samples) * 256)
+
+
+# Each page paints red. `adobe_inverted_cmyk_jpeg(ink)` stores 255 minus its
+# argument, so the inverted ink is what makes it store plain ink.
+RED_PAGES = {
+    "flate": cmyk_page("/DeviceCMYK", "/FlateDecode", flate(RED_INK), ""),
+    "flate-decode": cmyk_page(
+        "/DeviceCMYK", "/FlateDecode", flate(INVERTED_INK), INVERTS
+    ),
+    "jpeg-decode": cmyk_page(
+        "/DeviceCMYK", "/DCTDecode", adobe_inverted_cmyk_jpeg(RED_INK), INVERTS
+    ),
+    "jpeg-icc": cmyk_page(
+        "[/ICCBased 6 0 R]",
+        "/DCTDecode",
+        adobe_inverted_cmyk_jpeg(INVERTED_INK),
+        "",
+        ICC_4,
+    ),
+    "jpeg-icc-decode": cmyk_page(
+        "[/ICCBased 6 0 R]",
+        "/DCTDecode",
+        adobe_inverted_cmyk_jpeg(RED_INK),
+        INVERTS,
+        ICC_4,
+    ),
+    "jpeg-device-n": cmyk_page(
+        DEVICE_N_4,
+        "/DCTDecode",
+        adobe_inverted_cmyk_jpeg(INVERTED_INK),
+        "",
+        TINT_4,
+    ),
+    # A three-component dictionary: the marker of the source decides.
+    "jpeg-rgb": cmyk_page(
+        "/DeviceRGB", "/DCTDecode", adobe_inverted_cmyk_jpeg(RED_INK), ""
+    ),
+    "jpeg-rgb-decode-3": cmyk_page(
+        "/DeviceRGB",
+        "/DCTDecode",
+        adobe_inverted_cmyk_jpeg(RED_INK),
+        " /Decode [1 0 1 0 1 0]",
+    ),
+    "jpeg-rgb-decode-4": cmyk_page(
+        "/DeviceRGB", "/DCTDecode", adobe_inverted_cmyk_jpeg(RED_INK), INVERTS
+    ),
+}
+
+
+def assert_red_in_an_adobe_aware_reader(encoded: bytes) -> None:
+    """Pillow reads the APP14 marker, as browsers do."""
+    with Image.open(io.BytesIO(encoded)) as image:
+        assert image.mode == "CMYK"
+        assert "adobe" in image.info
+        ink = image.getpixel((8, 8))
+    assert all(abs(got - want) <= 3 for got, want in zip(ink, RED_INK, strict=True)), (
+        f"the exported JPEG reads as ink {ink}, the image is {RED_INK}"
+    )
+
+
+@pytest.mark.parametrize("pdf", RED_PAGES.values(), ids=RED_PAGES.keys())
+def test_exported_cmyk_jpeg_is_not_inverted(pdf: bytes):
+    """The render, `encoded_image` and the bitmap export show the same red."""
+    red, green, blue = center_color(region_image(render_page(pdf), PATCH))
+    assert red > green + 100 and red > blue + 100
+
+    page = parse_results(pdf, keep_image_bytes=True)[1].page
+    assert_red_in_an_adobe_aware_reader(bytes(page.encoded_image(0).bytes))
+
+    (bitmap,), _ = page_bitmap_artifacts(render_page(pdf))
+    if b"/DeviceN" in pdf:  # its tints are RGB before the export sees them
+        assert bitmap["pixel_format"] == "rgb"
+    else:
+        assert bitmap["pixel_format"] == "cmyk"
+        assert_red_in_an_adobe_aware_reader(bytes(bitmap["encoded_data"]))
+
+
+def test_plain_cmyk_jpeg_is_handed_on_unchanged():
+    """An 8-bit /DeviceCMYK JPEG without /Decode needs no re-encoding."""
+    payload = adobe_inverted_cmyk_jpeg(INVERTED_INK)
+    pdf = cmyk_page("/DeviceCMYK", "/DCTDecode", payload, "")
+
+    page = parse_results(pdf, keep_image_bytes=True)[1].page
+    assert bytes(page.encoded_image(0).bytes) == payload
