@@ -471,11 +471,9 @@ endif()
 # The C ABI's tests; not in a wheel build (MSVC would compile c_consumer as C there too).
 if(DOCLING_PDF_BUILD_C_API AND DOCLING_PDF_BUILD_THREADED_TESTS)
     # Their inputs, tests/conformance/, from the regression dataset at the pin (a new pin configures and fetches
-    # again). The offline source release carries the files and has no .git; any other tree without them fetches.
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git" OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/slice.tsv")
-        include(cmake/conformance_fixtures.cmake)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tests/constants.py)
-    endif()
+    # again). The offline source release carries the files with their listing, so nothing is downloaded there.
+    include(cmake/conformance_fixtures.cmake)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tests/constants.py)
     # The plain-C consumer (plan §9.1): C99, include/ only, the shared library only.
     add_executable(c_consumer tests/c/c_consumer.c)
     set_target_properties(c_consumer PROPERTIES
@@ -509,6 +507,10 @@ if(DOCLING_PDF_BUILD_C_API AND DOCLING_PDF_BUILD_THREADED_TESTS)
                 -DLIBRARY=$<TARGET_FILE:docling_pdf>
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/check_exports.cmake")
     set_tests_properties(check_exports PROPERTIES TIMEOUT 60)
+    add_test(NAME conformance_fixtures
+        COMMAND ${CMAKE_COMMAND} "-DBINARY_DIR=${CMAKE_BINARY_DIR}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/c/check_conformance_fixtures.cmake")
+    set_tests_properties(conformance_fixtures PROPERTIES TIMEOUT 60)
 
     # The same rows through the C++ SDK; include/ only, like the C consumer.
     add_executable(sdk_conformance tests/cpp/test_sdk_conformance.cpp)
