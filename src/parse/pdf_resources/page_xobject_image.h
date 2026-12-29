@@ -217,6 +217,7 @@ namespace pdflib
     int get_soft_mask_height() const { load_pixels(); return soft_mask_height; }
     const std::optional<std::array<double, 3>>& get_soft_mask_matte() const
     { load_pixels(); return soft_mask_matte; }
+    bool has_image_soft_mask() const { load_pixels(); return soft_mask_from_smask; }
 
     // Determine file extension from filters (e.g. ".jpg", ".jp2", ".jb2", ".bin")
     std::string pick_extension() const;
@@ -294,6 +295,7 @@ namespace pdflib
     mutable std::shared_ptr<Buffer> decoded_stream_data;
     mutable std::shared_ptr<std::vector<uint8_t>> soft_mask_data;
     mutable std::optional<std::array<double, 3>> soft_mask_matte;
+    mutable bool soft_mask_from_smask = false;
 
     // set() argument, kept so load_pixels() can consult it
     bool extract_pixels_ = true;
@@ -1212,6 +1214,7 @@ namespace pdflib
   {
     soft_mask_data.reset();
     soft_mask_matte.reset();
+    soft_mask_from_smask = false;
 
     // /SMask carries alpha directly. /Mask (as a stream) is a stencil: a
     // 1-bit image mask whose 1-samples knock the corresponding image pixels
@@ -1474,6 +1477,7 @@ namespace pdflib
     soft_mask_data   = std::move(out);
     soft_mask_width  = dst_w;
     soft_mask_height = dst_h;
+    soft_mask_from_smask = not stencil;
 
     LOG_S(INFO) << "decoded SMask for xobject_key=" << xobject_key
                 << " alpha_size=" << soft_mask_data->size();

@@ -456,6 +456,127 @@ def test_render_soft_masks_off_paints_unmasked():
     _assert_color(_pixel(image, 100, 50), BLUE, "masks switched off")
 
 
+# ---------------------------------------------------------------------------
+# image /SMask vs. graphics-state /SMask (ISO 32000-1, Table 89 & 11.6.5.3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("ais", ["true", "false"])
+def test_image_smask_overrides_graphics_state_smask(ais: str) -> None:
+    """An image's own /SMask overrides the current graphics-state /SMask
+    regardless of /AIS (regression for docling-pdf #533)."""
+    pdf = _build_pdf(
+        f"1 1 1 rg 0 0 {PAGE_WIDTH} {PAGE_HEIGHT} re f /G1 gs "
+        "q 100 0 0 50 50 25 cm /Im1 Do Q",
+        "/ExtGState << /G1 5 0 R >> /XObject << /Im1 7 0 R >>",
+        [
+            f"<< /AIS {ais} /SMask << /S /Luminosity /G 6 0 R >> >>",
+            _group(f"0.25 g 0 0 {PAGE_WIDTH} {PAGE_HEIGHT} re f"),
+            _stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 "
+                "/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 8 0 R",
+                "\x00" * 12,
+            ),
+            _stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 "
+                "/ColorSpace /DeviceGray /BitsPerComponent 8",
+                "\xc0" * 4,
+            ),
+        ],
+    )
+    image = _render(pdf)
+    _assert_color(_pixel(image, 100, 50), (63, 63, 63), f"AIS={ais}")
+
+
+def test_image_smask_keeps_constant_alpha_and_blend_mode() -> None:
+    """Constant alpha (/ca) and blend mode (/BM) stay in effect when an
+    image's /SMask overrides the graphics-state /SMask."""
+    pdf = _build_pdf(
+        f"1 1 1 rg 0 0 {PAGE_WIDTH} {PAGE_HEIGHT} re f /G1 gs "
+        "q 100 0 0 50 50 25 cm /Im1 Do Q",
+        "/ExtGState << /G1 5 0 R >> /XObject << /Im1 7 0 R >>",
+        [
+            "<< /ca 0.5 /BM /Multiply /SMask << /S /Luminosity /G 6 0 R >> >>",
+            _group(f"0.25 g 0 0 {PAGE_WIDTH} {PAGE_HEIGHT} re f"),
+            _stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 "
+                "/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 8 0 R",
+                "\x00" * 12,
+            ),
+            _stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 "
+                "/ColorSpace /DeviceGray /BitsPerComponent 8",
+                "\xc0" * 4,
+            ),
+        ],
+    )
+    image = _render(pdf)
+    _assert_color(_pixel(image, 100, 50), (159, 159, 159), "ca=0.5 with image SMask")
+
+
+def test_stencil_mask_does_not_override_graphics_state_smask() -> None:
+    """A 1-bit stencil /Mask stream (ISO 32000-1, 8.9.6.4) is not an /SMask,
+    so the current graphics-state /SMask still applies."""
+    pdf = _build_pdf(
+        f"1 1 1 rg 0 0 {PAGE_WIDTH} {PAGE_HEIGHT} re f /G1 gs "
+        "q 100 0 0 50 50 25 cm /Im1 Do Q",
+        "/ExtGState << /G1 5 0 R >> /XObject << /Im1 7 0 R >>",
+        [
+            _smask("6 0 R"),
+            _group(f"0.25 g 0 0 {PAGE_WIDTH} {PAGE_HEIGHT} re f"),
+            _stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 "
+                "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 8 0 R",
+                "\x00" * 12,
+            ),
+            _stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 "
+                "/ImageMask true /BitsPerComponent 1",
+                "\x00\x00",
+            ),
+        ],
+    )
+    image = _render(pdf)
+    _assert_color(
+        _pixel(image, 100, 50), (191, 191, 191), "stencil mask under GS SMask"
+    )
+
+
+def test_image_smask_keeps_outer_transparency_group_smask() -> None:
+    """An image's /SMask overrides the inner ExtGState /SMask inside a form
+    XObject, while the outer transparency group's /SMask remains in effect."""
+    pdf = _build_pdf(
+        f"1 1 1 rg 0 0 {PAGE_WIDTH} {PAGE_HEIGHT} re f /Gout gs /Fm1 Do",
+        "/ExtGState << /Gout 5 0 R >> /XObject << /Fm1 7 0 R >>",
+        [
+            _smask("6 0 R"),
+            _group(f"0.5 g 0 0 {PAGE_WIDTH} {PAGE_HEIGHT} re f"),
+            _stream(
+                f"/Type /XObject /Subtype /Form /BBox {FULL_BBOX} "
+                "/Group << /Type /Group /S /Transparency /CS /DeviceRGB >> "
+                "/Resources << /ExtGState << /Gin 8 0 R >> /XObject << /Im1 10 0 R >> >>",
+                "q /Gin gs 100 0 0 50 50 25 cm /Im1 Do Q",
+            ),
+            _smask("9 0 R"),
+            _group(f"0.25 g 0 0 {PAGE_WIDTH} {PAGE_HEIGHT} re f"),
+            _stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 "
+                "/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 11 0 R",
+                "\x00" * 12,
+            ),
+            _stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 2 "
+                "/ColorSpace /DeviceGray /BitsPerComponent 8",
+                "\xc0" * 4,
+            ),
+        ],
+    )
+    image = _render(pdf)
+    _assert_color(
+        _pixel(image, 100, 50), (159, 159, 159), "outer group SMask preserved"
+    )
+
+
 @pytest.mark.parametrize(
     "smask, description",
     [

@@ -98,6 +98,7 @@ namespace pdflib
     std::optional<std::array<double, 3>> soft_mask_matte;
     int soft_mask_width = 0;
     int soft_mask_height = 0;
+    bool soft_mask_from_smask = false;
 
     // PDF image semantics copied from XObject
     bool decode_present = false;
