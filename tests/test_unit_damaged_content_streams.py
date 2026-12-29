@@ -19,6 +19,7 @@ These tests build the damaged document they are about.
 
 from __future__ import annotations
 
+import base64
 import zlib
 
 import pytest
@@ -94,6 +95,44 @@ def _flate_stream(payload: bytes) -> bytes:
     return stream_object("/Filter /FlateDecode", payload)
 
 
+COLUMNS = 16
+
+
+def _png_up_rows(plain: bytes) -> bytes:
+    """`plain`, padded to whole rows, as differences to the row above."""
+    plain += b" " * (-len(plain) % COLUMNS)
+    out = b""
+    above = bytes(COLUMNS)
+    for start in range(0, len(plain), COLUMNS):
+        row = plain[start : start + COLUMNS]
+        out += b"\x02" + bytes((a - b) % 256 for a, b in zip(row, above))
+        above = row
+    return out
+
+
+def _undo_png_up_rows(data: bytes) -> bytes:
+    """The complete rows of `_png_up_rows` data that may stop inside a row."""
+    out = b""
+    above = bytes(COLUMNS)
+    for start in range(0, len(data) - COLUMNS, COLUMNS + 1):
+        row = data[start + 1 : start + 1 + COLUMNS]
+        above = bytes((a + b) % 256 for a, b in zip(row, above))
+        out += above
+    return out
+
+
+def _lzw(data: bytes, *, stop_with_bad_code: bool = False) -> bytes:
+    """LZW data in 9-bit codes only: the table is cleared before it grows."""
+    codes = []
+    for start in range(0, len(data), 200):
+        codes += [256, *data[start : start + 200]]
+    # code 400 is not in the table right after a clear
+    codes += [256, 400] if stop_with_bad_code else [257]
+    bits = "".join(f"{code:09b}" for code in codes)
+    bits += "0" * (-len(bits) % 8)
+    return int(bits, 2).to_bytes(len(bits) // 8, "big")
+
+
 def _inflate_until_error(data: bytes) -> tuple[bytes, str | None]:
     """What zlib hands back before it gives up on `data`, and why."""
     inflater = zlib.decompressobj()
@@ -106,18 +145,21 @@ def _inflate_until_error(data: bytes) -> tuple[bytes, str | None]:
     return out, None
 
 
-def _damaged_flate_content() -> tuple[bytes, list[str]]:
+def _damaged_flate_content(
+    encode=lambda plain: plain, decode=lambda prefix: prefix
+) -> tuple[bytes, list[str]]:
     """A long text page whose Flate data fails part-way through.
 
     Returns the damaged compressed bytes and the words whose whole operator
-    sequence zlib still produces in front of the error.
+    sequence zlib still produces in front of the error. `encode` runs before
+    the compression, as a predictor does, and `decode` undoes it.
     """
     count = 150
     lines = [
         f"BT /F1 12 Tf 20 {1990 - 12 * i} Td (word{i:03d}) Tj ET" for i in range(count)
     ]
     plain = ("\n".join(lines) + "\n").encode("latin-1")
-    good = zlib.compress(plain, 9)
+    good = zlib.compress(encode(plain), 9)
 
     # Flip one byte in the second half and keep the first flip that makes
     # zlib stop with an error in the middle of the data. The end-of-stream
@@ -129,6 +171,7 @@ def _damaged_flate_content() -> tuple[bytes, list[str]]:
         prefix, error = _inflate_until_error(damaged)
         if error is None or "incorrect data check" in error:
             continue
+        prefix = decode(prefix)
         kept = [
             f"word{i:03d}"
             for i, line in enumerate(lines)
@@ -155,3 +198,41 @@ def test_intact_flate_stream_is_unaffected():
     lines = _lines(_flate_stream(zlib.compress(plain)))
 
     assert lines == ["before", "after"]
+
+
+def test_flate_error_behind_ascii85_keeps_the_operators_before_it():
+    """The recovery also undoes the filters in front of the damaged one."""
+    damaged, kept = _damaged_flate_content()
+    payload = base64.a85encode(damaged) + b"~>"
+
+    lines = _lines(
+        stream_object("/Filter [/ASCII85Decode /FlateDecode]", payload), height=2000
+    )
+
+    assert lines[: len(kept)] == kept
+    assert len(lines) < 150
+
+
+def test_flate_error_with_a_predictor_keeps_the_operators_before_it():
+    damaged, kept = _damaged_flate_content(_png_up_rows, _undo_png_up_rows)
+    parms = f"/DecodeParms << /Predictor 12 /Columns {COLUMNS} >>"
+
+    lines = _lines(stream_object(f"/Filter /FlateDecode {parms}", damaged), height=2000)
+
+    assert lines[: len(kept)] == kept
+    assert len(lines) < 150
+
+
+@pytest.mark.parametrize("damaged", [False, True], ids=["intact", "damaged"])
+def test_lzw_error_keeps_the_operators_before_it(damaged: bool):
+    plain = _before_after("").encode("latin-1")
+    payload = _lzw(plain, stop_with_bad_code=damaged)
+
+    assert _lines(stream_object("/Filter /LZWDecode", payload)) == ["before", "after"]
+
+
+def test_damaged_stream_with_an_unknown_filter_does_not_end_the_page():
+    """Nothing can be recovered, and the undecoded bytes are not interpreted."""
+    damaged, _ = _damaged_flate_content()
+
+    assert _lines(stream_object("/Filter [/FlateDecode /Oops]", damaged)) == []

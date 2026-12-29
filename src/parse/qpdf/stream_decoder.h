@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include <qpdf/Pl_String.hh>
 #include <zlib.h>
 
 
@@ -46,7 +47,15 @@ namespace pdflib
 
     void        decode_each_stream(QPDFObjectHandle& contents);
     void        decode_damaged_stream(QPDFObjectHandle& content);
-    std::string inflate_prefix(QPDFObjectHandle& content);
+
+    // What each filter of a damaged stream yields in front of the damage.
+    static std::string decode_prefix(QPDFObjectHandle& content);
+    static std::string inflate_prefix(const std::string& data);
+    static std::string deflate(const std::string& data);
+    static std::string filter_prefix(const std::string& data,
+                                     const std::string& filter,
+                                     QPDFObjectHandle parms);
+    static std::string undo_predictor(std::string data, QPDFObjectHandle parms);
 
     // Buffered delivery and immediate consumption share token normalization
     // and damaged-stream recovery. The consumer/context are borrowed only for
@@ -173,7 +182,7 @@ namespace pdflib
       }
   }
 
-  // Keep what inflated before the damage: the stream is repaired in place
+  // Keep what was decoded before the damage: the stream is repaired in place
   // with those bytes (unfiltered) and tokenized again. QPDF itself only
   // tolerates the end-of-stream checksum mismatch (Pl_Flate), not an
   // error in the middle of the data; other readers keep the prefix.
@@ -184,7 +193,7 @@ namespace pdflib
         return;
       }
 
-    std::string prefix = inflate_prefix(content);
+    std::string prefix = decode_prefix(content);
 
     // The data stops at an arbitrary byte, possibly inside a token: cut
     // back to the last whitespace so the tokenizer sees whole tokens only.
@@ -224,46 +233,177 @@ namespace pdflib
       }
   }
 
-  // The bytes zlib produces for a plain /FlateDecode stream up to the point
-  // where it gives up. Empty for any other filter chain, for a predictor,
-  // or when nothing came out.
-  std::string qpdf_stream_decoder::inflate_prefix(QPDFObjectHandle& content)
+  // The bytes that the filter chain of a damaged stream produces up to the
+  // point where a filter gives up. The filters are undone one by one, because
+  // qpdf's own Flate pipeline hands on its output in large blocks and would
+  // drop the last one. Empty when a filter is not supported or gives nothing.
+  std::string qpdf_stream_decoder::decode_prefix(QPDFObjectHandle& content)
   {
     QPDFObjectHandle dict = content.getDict();
 
+    std::vector<QPDFObjectHandle> filters;
     QPDFObjectHandle filter = dict.getKey("/Filter");
-    if(filter.isArray() and filter.getArrayNItems()==1)
-      {
-        filter = filter.getArrayItem(0);
-      }
+    if(filter.isArray()) { filters = filter.getArrayAsVector(); }
+    else if(filter.isName()) { filters.push_back(filter); }
 
-    if(not filter.isName() or filter.getName()!="/FlateDecode")
+    if(filters.empty())
       {
-        LOG_S(WARNING) << "damaged content stream: no partial decode for filter "
-                       << filter.unparse();
         return "";
       }
 
     QPDFObjectHandle parms = dict.getKey("/DecodeParms");
-    if(parms.isArray() and parms.getArrayNItems()==1)
-      {
-        parms = parms.getArrayItem(0);
-      }
-
-    if(parms.isDictionary() and parms.hasKey("/Predictor") and
-       parms.getKey("/Predictor").isInteger() and
-       parms.getKey("/Predictor").getIntValue()>1)
-      {
-        LOG_S(WARNING) << "damaged content stream: no partial decode with a predictor";
-        return "";
-      }
 
     std::shared_ptr<Buffer> raw = content.getRawStreamData();
     if(not raw or raw->getSize()==0)
       {
         return "";
       }
+    std::string data(reinterpret_cast<const char*>(raw->getBuffer()), raw->getSize());
 
+    for(std::size_t i=0; i<filters.size() and not data.empty(); i++)
+      {
+        const std::string name = filters[i].isName() ? filters[i].getName() : "";
+
+        QPDFObjectHandle item = parms;
+        if(parms.isArray())
+          {
+            item = static_cast<int>(i)<parms.getArrayNItems()
+              ? parms.getArrayItem(static_cast<int>(i)) : QPDFObjectHandle::newNull();
+          }
+
+        if(name=="/FlateDecode" or name=="/Fl")
+          {
+            data = undo_predictor(inflate_prefix(data), item);
+          }
+        else if(name=="/LZWDecode"       or name=="/LZW" or
+                name=="/ASCII85Decode"   or name=="/A85" or
+                name=="/ASCIIHexDecode"  or name=="/AHx" or
+                name=="/RunLengthDecode" or name=="/RL")
+          {
+            data = filter_prefix(data, name, item);
+          }
+        else
+          {
+            LOG_S(WARNING) << "damaged content stream: no partial decode for filter "
+                           << filters[i].unparse();
+            return "";
+          }
+      }
+
+    return data;
+  }
+
+  // Undo one filter with qpdf and keep the output it wrote before an error.
+  std::string qpdf_stream_decoder::filter_prefix(const std::string& data,
+                                                 const std::string& filter,
+                                                 QPDFObjectHandle parms)
+  {
+    // Only the integer entries matter to these filters; copying them keeps
+    // the temporary document free of references to the damaged one.
+    QPDFObjectHandle own_parms = QPDFObjectHandle::newNull();
+    if(parms.isDictionary())
+      {
+        own_parms = QPDFObjectHandle::newDictionary();
+        for(const std::string& key : parms.getKeys())
+          {
+            QPDFObjectHandle value = parms.getKey(key);
+            if(value.isInteger())
+              {
+                own_parms.replaceKey(key, QPDFObjectHandle::newInteger(value.getIntValue()));
+              }
+          }
+      }
+
+    std::string out;
+    Pl_String sink("damaged content stream", nullptr, out);
+
+    try
+      {
+        QPDF scratch;
+        scratch.setSuppressWarnings(true);
+        scratch.emptyPDF();
+
+        QPDFObjectHandle stream = QPDFObjectHandle::newStream(&scratch);
+        stream.replaceStreamData(data, QPDFObjectHandle::newName(filter), own_parms);
+
+        // Parameters that qpdf does not accept make it pass the data on undecoded.
+        bool decoded = false;
+        stream.pipeStreamData(&sink, &decoded, 0, qpdf_dl_specialized, true, false);
+        if(not decoded)
+          {
+            LOG_S(WARNING) << "damaged content stream: " << filter << " cannot be undone";
+            return "";
+          }
+      }
+    catch(const std::bad_alloc&)
+      {
+        throw;
+      }
+    catch(const std::exception& e)
+      {
+        LOG_S(WARNING) << "damaged content stream: " << filter << " stopped after "
+                       << out.size() << " bytes (" << e.what() << ")";
+      }
+
+    return out;
+  }
+
+  // Undo the predictor of inflated data that may stop inside a row. Only its
+  // complete rows are used: the missing bytes of a cut row would be read as
+  // differences of 0, which copies text from the row above.
+  std::string qpdf_stream_decoder::undo_predictor(std::string data, QPDFObjectHandle parms)
+  {
+    auto parameter = [&](const char* key, long long fallback) -> long long
+      {
+        if(not parms.isDictionary() or not parms.getKey(key).isInteger()) { return fallback; }
+        return parms.getKey(key).getIntValue();
+      };
+
+    const long long predictor = parameter("/Predictor", 1);
+    if(predictor<=1)
+      {
+        return data;
+      }
+
+    const long long columns = parameter("/Columns", 1);
+    const long long colors  = parameter("/Colors", 1);
+    const long long bits    = parameter("/BitsPerComponent", 8);
+    if(columns<1 or columns>(1<<24) or colors<1 or colors>64 or bits<1 or bits>16)
+      {
+        return "";
+      }
+
+    // a PNG row starts with a byte that names its filter
+    const std::size_t row = static_cast<std::size_t>((columns*colors*bits+7)/8)
+      + (predictor>=10 ? 1 : 0);
+    data.resize(data.size() - data.size()%row);
+    if(data.empty())
+      {
+        return "";
+      }
+
+    return filter_prefix(deflate(data), "/FlateDecode", parms);
+  }
+
+  std::string qpdf_stream_decoder::deflate(const std::string& data)
+  {
+    uLongf size = compressBound(static_cast<uLong>(data.size()));
+    std::string out(size, '\0');
+
+    if(compress2(reinterpret_cast<Bytef*>(&out[0]), &size,
+                 reinterpret_cast<const Bytef*>(data.data()),
+                 static_cast<uLong>(data.size()), Z_BEST_SPEED)!=Z_OK)
+      {
+        return "";
+      }
+
+    out.resize(size);
+    return out;
+  }
+
+  // The bytes zlib produces up to the point where it gives up.
+  std::string qpdf_stream_decoder::inflate_prefix(const std::string& data)
+  {
     z_stream zs;
     std::memset(&zs, 0, sizeof(zs));
 
@@ -272,8 +412,8 @@ namespace pdflib
         return "";
       }
 
-    zs.next_in  = raw->getBuffer();
-    zs.avail_in = static_cast<uInt>(raw->getSize());
+    zs.next_in  = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
+    zs.avail_in = static_cast<uInt>(data.size());
 
     std::string out;
     std::vector<unsigned char> chunk(1<<16);
