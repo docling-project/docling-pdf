@@ -124,6 +124,13 @@ namespace pdflib
     // contraction boundary. This flag is transient and is not serialized.
     bool is_pdf_word_space = false;
 
+    // A glyph that /ToUnicode gives as a space, but that has no advance and
+    // paints ink: a mark whose text is on another glyph (Word, the ring of
+    // Thai sara am). The character cell keeps the text of the file. Words
+    // and lines leave the glyph out, because it is not a boundary. This flag
+    // is transient and is not serialized.
+    bool is_inked_zero_advance_space = false;
+
     // Text-placement geometry captured before the PDF text cursor advances.
     // Unlike the painted glyph quadrilateral above, these values describe
     // where the PDF positions consecutive characters. Word and line

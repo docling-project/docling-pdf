@@ -720,9 +720,17 @@ namespace pdflib
       // space is decided by its glyph below, not by the mapped text.
       const bool control_word_space =
         is_pdf_word_space and utils::string::is_control(text);
+      // With some fonts Word paints Thai sara am as two glyphs and gives the
+      // first one, the ring, as U+0020 in /ToUnicode: the text of both is on
+      // the second glyph. Whether a space without an advance is such a mark
+      // is decided by its glyph below.
+      const bool zero_advance_space =
+        width == 0.0 and not text_is_suppressed_glyph and
+        utils::string::is_space(text);
+      bool is_inked_zero_advance_space = false;
       if(not font.is_type3() and
          (font.needs_embedded_glyph_bbox() or text_is_suppressed_glyph or
-          control_word_space) and
+          control_word_space or zero_advance_space) and
          glyph_code >= 0)
         {
           if(glyph_metrics_cache == nullptr)
@@ -773,6 +781,10 @@ namespace pdflib
               font_ascent = embedded_glyph_bbox[3];
               ratio = 1.0;
             }
+          // The glyph paints ink and does not move the cursor: it is a
+          // mark on a letter, not a space between two words.
+          is_inked_zero_advance_space =
+            zero_advance_space and has_embedded_glyph_bbox;
         }
 
       // Only here is a code without Unicode known to be a visible glyph:
@@ -994,6 +1006,7 @@ namespace pdflib
         cell.source_glyph_code = glyph_code;
 	cell.text_is_suppressed_glyph = text_is_suppressed_glyph;
 	cell.is_pdf_word_space = is_pdf_word_space;
+	cell.is_inked_zero_advance_space = is_inked_zero_advance_space;
 	cell.rendering_mode = rendering_mode;
 	
 	cell.space_width = space_width;

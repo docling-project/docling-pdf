@@ -1527,6 +1527,18 @@ namespace pdflib
       return (to_after <= tolerance or on_after <= tolerance) and from_before > tolerance;
     };
 
+    // Thai sara am is painted as its ring, a tone mark if there is one, and
+    // sara aa. Word gives the ring as a space (see
+    // is_inked_zero_advance_space), and in some files the last glyph as sara
+    // aa, the value it has on its own. After a ring it is sara am.
+    static const std::string sara_aa = "\xE0\xB8\xB2", sara_am = "\xE0\xB8\xB3";
+    auto is_thai_tone_mark = [](const std::string& text) {
+      // U+0E48 to U+0E4B
+      return text.size() == 3 and text[0] == '\xE0' and text[1] == '\xB9' and
+             '\x88' <= text[2] and text[2] <= '\x8B';
+    };
+    bool ring_is_open = false;
+
     std::vector<line_run> runs;
     for(std::size_t i = 0; i < cells.size(); ++i)
       {
@@ -1535,6 +1547,14 @@ namespace pdflib
           {
             continue;
           }
+        // not a word boundary, and no text of its own
+        if(cell.is_inked_zero_advance_space)
+          {
+            ring_is_open = true;
+            continue;
+          }
+        const bool completes_sara_am = ring_is_open and cell.text == sara_aa;
+        ring_is_open = ring_is_open and is_thai_tone_mark(cell.text);
 
         if(runs.empty())
           {
@@ -1607,6 +1627,7 @@ namespace pdflib
             runs.back().cells = std::move(leading_spaces);
           }
         runs.back().cells.push_back(cell);
+        if(completes_sara_am) { runs.back().cells.back().text = sara_am; }
         runs.back().source_end = i + 1;
       }
 
