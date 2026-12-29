@@ -176,3 +176,30 @@ def test_shading_respects_compound_clip():
     assert left[0] > 200 and left[2] < 60
     assert right[2] > 200 and right[0] < 60
     assert image.getpixel((100, 100)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize(
+    ("entry", "malformed"),
+    [
+        ("/Coords [20 0 180 0]", "/Coords [20 /Oops 180 0]"),
+        ("/Extend", "/BBox [0 0 /Oops 200] /Extend"),
+        ("/Extend", "/Domain [/Oops 1] /Extend"),
+        ("/Extend", "/Domain [0 null] /Extend"),
+    ],
+    ids=["coords", "bbox", "domain-start", "domain-end"],
+)
+def test_shading_with_an_entry_that_is_not_a_number_is_painted(
+    entry: str, malformed: str
+):
+    """The shading falls back per array: 0, no box and the default [0 1].
+
+    One such entry dropped the whole shading, and its area stayed white.
+    """
+    content = "q\n20 60 160 80 re W n\n/Sh0 sh\nQ\n"
+    expected = render_page(_shading_page(content))
+    result = render_page(
+        _shading_page(content, AXIAL_SHADING.replace(entry, malformed))
+    )
+
+    assert coverage_ratio(region_image(result, BAND_BOX)) > 0.9
+    assert result.get_image().tobytes() == expected.get_image().tobytes()

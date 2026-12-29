@@ -202,12 +202,21 @@ namespace pdflib
         QPDFObjectHandle qpdf_bbox = dict.getKey("/BBox");
         if(qpdf_bbox.isArray() and qpdf_bbox.getArrayNItems() >= 4)
           {
+            // A box with an entry that is not a number is treated as absent.
+            has_bbox_ = true;
             for(int d = 0; d < 4; d++)
               {
+                QPDFObjectHandle item = qpdf_bbox.getArrayItem(d);
+                if(not item.isNumber())
+                  {
+                    LOG_S(WARNING) << "ignoring the /BBox of shading " << key_
+                                   << ": not a number: " << item.unparse();
+                    has_bbox_ = false;
+                    break;
+                  }
                 bbox_[static_cast<std::size_t>(d)] =
-                  utils::numeric::locale_safe_numeric_value(qpdf_bbox.getArrayItem(d));
+                  utils::numeric::locale_safe_numeric_value(item);
               }
-            has_bbox_ = true;
           }
       }
 
@@ -234,8 +243,18 @@ namespace pdflib
         QPDFObjectHandle qpdf_domain = dict.getKey("/Domain");
         if(qpdf_domain.isArray() and qpdf_domain.getArrayNItems() >= 2)
           {
-            domain_[0] = utils::numeric::locale_safe_numeric_value(qpdf_domain.getArrayItem(0));
-            domain_[1] = utils::numeric::locale_safe_numeric_value(qpdf_domain.getArrayItem(1));
+            QPDFObjectHandle t0 = qpdf_domain.getArrayItem(0);
+            QPDFObjectHandle t1 = qpdf_domain.getArrayItem(1);
+            if(t0.isNumber() and t1.isNumber())
+              {
+                domain_[0] = utils::numeric::locale_safe_numeric_value(t0);
+                domain_[1] = utils::numeric::locale_safe_numeric_value(t1);
+              }
+            else
+              {
+                LOG_S(WARNING) << "ignoring the /Domain of shading " << key_
+                               << ": it does not hold two numbers";
+              }
           }
       }
 
@@ -489,7 +508,17 @@ namespace pdflib
 
     for(std::size_t d = 0; d < expected; d++)
       {
-        coords_.push_back(utils::numeric::locale_safe_numeric_value(qpdf_coords.getArrayItem(static_cast<int>(d))));
+        QPDFObjectHandle item = qpdf_coords.getArrayItem(static_cast<int>(d));
+        if(item.isNumber())
+          {
+            coords_.push_back(utils::numeric::locale_safe_numeric_value(item));
+          }
+        else
+          {
+            LOG_S(WARNING) << "reading 0 in the /Coords of shading " << key_
+                           << ": not a number: " << item.unparse();
+            coords_.push_back(0.0);
+          }
       }
 
     return true;
