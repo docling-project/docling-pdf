@@ -66,16 +66,31 @@ namespace pdflib
     // Whether a source code lies in any of the CMap's codespace ranges.
     bool in_codespace(uint32_t code) const;
 
+    // The count in front of a block is a hint, not a bound: it can be missing,
+    // too large or negative. Returns how many complete entries of `entry_size`
+    // operands to read: never more than the block holds, and all of them when
+    // the count is missing.
+    static std::size_t entries_to_read(const std::string& block, uint32_t count,
+                                       std::size_t num_operands, std::size_t entry_size);
+
     // Helper to remove trailing null bytes from a string
     static void remove_trailing_nulls(std::string& str);
 
     // Helper to populate the map for a range of source codepoints.
     // Detects identity mapping when tgts.size()==1 && tgts[0]==begin (maps i -> i).
     // For non-identity, uses tgts and increments tgts.back() for each iteration.
+    // An empty tgts marks every code of the range as having no Unicode.
     void populate_range_mapping(uint32_t begin, uint32_t end,
                                 std::vector<uint32_t>& tgts);
 
   private:
+
+    // The count of a block that states none.
+    static constexpr uint32_t missing_count = 0xFFFFFFFF;
+
+    // The text of a code whose target is the empty string `<>`: a glyph
+    // without Unicode, like the other GLYPH<...> markers.
+    static constexpr const char* empty_target = "GLYPH<cmap:>";
 
     uint32_t                      char_count;
 
@@ -95,7 +110,9 @@ namespace pdflib
   };
 
   cmap_parser::cmap_parser():
-    char_count(0)
+    char_count(0),
+    csr_cnt(0),
+    bf_cnt(0)
   {}
 
   cmap_parser::~cmap_parser()
@@ -353,14 +370,16 @@ namespace pdflib
                 LOG_S(ERROR) << "Invalid code point 0x" << std::hex << static_cast<uint32_t>(e.code_point())
                              << " in unicode string '" << tmp << "' with unparsed '" << unparsed << "'";
 
-		result = "GLYPH<cmap:" + unparsed + ">";
+                result = "GLYPH<cmap:" + QUtil::hex_encode(tmp) + ">";
+                break;
               }
             catch(const utf8::exception& e)
               {
                 LOG_S(ERROR) << "UTF-8 error for value 0x" << std::hex << i32
                              << " in unicode string \"" << tmp << "\": " << e.what();
 
-		result = "GLYPH<cmap:" + unparsed + ">";
+                result = "GLYPH<cmap:" + QUtil::hex_encode(tmp) + ">";
+                break;
               }
           }
 
@@ -369,8 +388,39 @@ namespace pdflib
     return result;
   }
 
+  std::size_t cmap_parser::entries_to_read(const std::string& block, uint32_t count,
+                                           std::size_t num_operands, std::size_t entry_size)
+  {
+    const std::size_t complete = num_operands / entry_size;
+
+    if(num_operands % entry_size != 0)
+      {
+        LOG_S(WARNING) << block << ": ignoring an incomplete entry at the end of the block ("
+                       << num_operands << " operands)";
+      }
+
+    if(count == missing_count)
+      {
+        return complete;
+      }
+
+    if(count != complete)
+      {
+        LOG_S(WARNING) << block << ": the count is " << count << ", but the block holds "
+                       << complete << " complete entries";
+      }
+
+    return std::min<std::size_t>(count, complete);
+  }
+
   void cmap_parser::remove_trailing_nulls(std::string& str)
   {
+    // An empty target is not a target of nulls: it has no text at all.
+    if(str.empty())
+      {
+        return;
+      }
+
     // Remove only trailing null bytes (not all nulls)
     while(not str.empty() && str.back() == '\0')
       {
@@ -386,6 +436,21 @@ namespace pdflib
   void cmap_parser::populate_range_mapping(uint32_t begin, uint32_t end,
                                            std::vector<uint32_t>& tgts)
   {
+    if(tgts.empty())
+      {
+        LOG_S(WARNING) << "the target of the bfrange " << begin << " to " << end
+                       << " is empty: its codes have no Unicode";
+
+        for(uint32_t i = 0; i < end - begin + 1; i++)
+          {
+            if(in_codespace(begin + i))
+              {
+                _map[begin + i] = empty_target;
+              }
+          }
+        return;
+      }
+
     if(begin==0 and
        end==65535 and
        csr_ranges.size()==1 and
@@ -545,11 +610,9 @@ namespace pdflib
     const int num_params = 1;
     if(parameters.size()<num_params)
       {
-        std::string message = "parameters.size() < " + std::to_string(num_params) + ", defaulting to `bf_cnt=0`";
-        LOG_S(ERROR) << message;
-
-	return;
-        //throw std::logic_error(message);	
+        LOG_S(ERROR) << __FUNCTION__ << ": the count is missing, reading every complete entry";
+        bf_cnt = missing_count;
+        return;
       }
     else if(parameters.size()>num_params)
       {
@@ -591,25 +654,7 @@ namespace pdflib
   {
     LOG_S(INFO) << __FUNCTION__;
     
-    const int num_params = 3*bf_cnt;
-    if(parameters.size()==0)
-      {
-	LOG_S(WARNING) << "skipping " << __FUNCTION__;
-	return;
-      }
-    else if(parameters.size()<num_params)
-      {
-	std::stringstream ss;
-	ss << "bf_cnt: " << bf_cnt << ", len(parameters): " << parameters.size();	
-        //std::string message = "parameters.size() < " + std::to_string(num_params);
-	
-        LOG_S(ERROR) << ss.str();
-        throw std::logic_error(ss.str());
-      }
-    else if(parameters.size()>num_params)
-      {
-        LOG_S(WARNING) << "parameters.size(): " << parameters.size() << " > " << num_params;
-      }
+    const std::size_t num_entries = entries_to_read(__FUNCTION__, bf_cnt, parameters.size(), 3);
 
     uint32_t source_start = 0;
     uint32_t source_end = 0;
@@ -618,8 +663,14 @@ namespace pdflib
 
     // LOG_S(ERROR) << __FUNCTION__ << "\t total cnt: " << bf_cnt;
     
-    for(size_t i=0; i<bf_cnt; i+=1)
+    for(size_t i=0; i<num_entries; i+=1)
       {
+        if(not parameters[3*i+0].obj.isString() or not parameters[3*i+1].obj.isString())
+          {
+            LOG_S(WARNING) << __FUNCTION__ << ": ignoring an entry whose codes are not strings";
+            continue;
+          }
+
         source_start = get_source(parameters[3*i+0].obj);
         source_end   = get_source(parameters[3*i+1].obj);
         target       =            parameters[3*i+2].obj;
@@ -654,11 +705,11 @@ namespace pdflib
               {
                 // FIXME we probably need to fix the 2 in the to_utf8(..)
                 //std::string tgt = tgt.getUTF8Value();
-                std::string tgt = get_target(tgt_);
+                std::string tgt = tgt_.isString() ? get_target(tgt_) : "";
 
                 remove_trailing_nulls(tgt);
 
-                target_strs.push_back(tgt);
+                target_strs.push_back(tgt.empty() ? empty_target : tgt);
               }
 
 	    //LOG_S(INFO) << " -> source_beg: " << source_start << ", source_end: " << source_end << ": ";
@@ -674,6 +725,9 @@ namespace pdflib
             LOG_S(ERROR) << "could not interprete the target";
           }
       }
+
+    // An endbfrange without a beginbfrange has no entries of its own.
+    bf_cnt = 0;
   }
 
   void cmap_parser::set_mapping(uint32_t c,
@@ -827,7 +881,8 @@ namespace pdflib
       }
     else
       {
-        LOG_S(ERROR) << "parameters.size()!=1 for parse_beginbfchar";
+        LOG_S(ERROR) << __FUNCTION__ << ": the count is missing, reading every complete entry";
+        char_count = missing_count;
       }
   }
 
@@ -835,24 +890,18 @@ namespace pdflib
   {
     LOG_S(INFO) << __FUNCTION__ << ": starting ...";
 
-    if(parameters.size()!=2*char_count)
-      {
-        LOG_S(WARNING) << "parameters.size()!=2*char_count -> "
-                       << "parameters: " << parameters.size() << ", "
-                       << "char_count: " << char_count;
-      }
-    //assert(parameters.size()==2*char_count);
+    const std::size_t num_entries = entries_to_read(__FUNCTION__, char_count, parameters.size(), 2);
 
-    for(size_t i=0; i<char_count; i++)
+    for(size_t i=0; i<num_entries; i++)
       {
-        if(2*i>=parameters.size())
-          {
-            LOG_S(WARNING) << "going out of bounds: skipping parse_endbfchar";
-            continue;
-          }
-
         QPDFObjectHandle source_ = parameters[2*i+0].obj;
         QPDFObjectHandle target_ = parameters[2*i+1].obj;
+
+        if(not source_.isString() or not target_.isString())
+          {
+            LOG_S(WARNING) << __FUNCTION__ << ": ignoring an entry that is not a pair of strings";
+            continue;
+          }
 
         uint32_t    source = get_source(source_);
         std::string target = get_target(target_);
@@ -862,6 +911,9 @@ namespace pdflib
 
         set_mapping(source, target);
       }
+
+    // An endbfchar without a beginbfchar has no entries of its own.
+    char_count = 0;
   }
 
 }

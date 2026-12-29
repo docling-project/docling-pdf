@@ -39,6 +39,11 @@ def test_nul_mapping_recovers_from_known_glyph_identity(glyph_name: str, expecte
     assert _extract_character(mapping="0000", glyph_name=glyph_name) == expected
 
 
+def test_empty_mapping_recovers_from_glyph_name():
+    # An empty target says no more about the code than U+0000 does.
+    assert _extract_character(mapping="", glyph_name="plus") == "+"
+
+
 @pytest.mark.parametrize("mapping", ["FFFF", "FFFE", "FDD0"])
 @pytest.mark.parametrize(
     ("glyph_name", "expected"), [("f_f_i", "ffi"), ("f_i", "fi"), ("minus", "-")]

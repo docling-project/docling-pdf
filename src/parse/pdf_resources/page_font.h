@@ -3073,8 +3073,9 @@ namespace pdflib
 	  return false;
 	}
 
+      // A GLYPH<...> marker stands for a target without usable text.
       const std::string& value = cmap_numb_to_char.at(numb);
-      if(value.empty())
+      if(value.empty() or value.rfind("GLYPH<", 0)==0)
 	{
 	  return false;
 	}

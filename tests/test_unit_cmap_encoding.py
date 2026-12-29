@@ -319,3 +319,138 @@ def test_bfrange_outside_all_codespace_ranges_is_dropped():
     )
     assert "\u2003" not in text, f"out-of-codespace mapping applied: {text!r}"
     assert "\u0840" in text, f"expected raw U+0840 fallback, got {text!r}"
+
+
+def _cells(mappings: str, text_bytes: str) -> list[str]:
+    """The text of each character cell of a font with these CMap blocks."""
+    page = _page(
+        _identity_h_pdf(
+            text_bytes=text_bytes,
+            to_unicode=True,
+            to_unicode_cmap=_two_range_cmap(
+                mappings, "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange"
+            ),
+        )
+    )
+    return list(page.cells(dp.CellKind.char_cells).text())
+
+
+@pytest.mark.parametrize(
+    "count", ["", "1431655766 ", "-1 "], ids=["missing", "too-large", "negative"]
+)
+def test_bfrange_with_an_unusable_count_keeps_its_entries(count: str):
+    """The entries of a bfrange block are read whatever its count says.
+
+    Without a count the parser used a value that was never set, or the count of
+    the block before it. Three times 1431655766 does not fit in 32 bits, so that
+    count passed the size check and the loop read past the end of the block.
+    """
+    mappings = (
+        "1 beginbfrange\n<0001> <0001> <0041>\nendbfrange\n"
+        f"{count}beginbfrange\n<0002> <0002> <0042>\n<0003> <0004> <0043>\nendbfrange"
+    )
+    assert _cells(mappings, "0001000200030004") == ["A", "B", "C", "D"]
+
+
+def test_bfrange_without_a_count_as_first_block_keeps_its_entries():
+    """The first bfrange block has no earlier count to fall back on."""
+    mappings = "beginbfrange\n<0001> <0002> <0041>\nendbfrange"
+    assert _cells(mappings, "00010002") == ["A", "B"]
+
+
+def test_bfchar_without_a_count_keeps_its_entries():
+    """A bfchar block without a count does not take the count of the block before.
+
+    The first block has one entry, so only one of the two entries that follow
+    was read.
+    """
+    mappings = (
+        "1 beginbfchar\n<0001> <0041>\nendbfchar\n"
+        "beginbfchar\n<0002> <0042>\n<0003> <0043>\nendbfchar"
+    )
+    assert _cells(mappings, "000100020003") == ["A", "B", "C"]
+
+
+@pytest.mark.parametrize(
+    "mappings",
+    [
+        "2 beginbfchar\n<0001> <0041>\n<0002>\nendbfchar",
+        "2 beginbfrange\n<0001> <0001> <0041>\n<0002> <0002>\nendbfrange",
+    ],
+    ids=["bfchar", "bfrange"],
+)
+def test_incomplete_last_entry_is_ignored(mappings: str):
+    """An entry without its target is skipped; the entries before it map.
+
+    The target was read one past the end of the operands.
+    """
+    cells = _cells(mappings, "00010002")
+    assert cells[0] == "A"
+    assert cells[1].startswith("GLYPH<c=2,"), f"code 2 has no mapping: {cells!r}"
+
+
+def test_invalid_code_point_inside_a_target_ends_the_text():
+    """Nothing is appended to the marker of a target that cannot be decoded.
+
+    The characters after the invalid one followed the marker, and the marker
+    held the raw bytes of the target, which are not valid UTF-8.
+    """
+    mappings = "2 beginbfchar\n<0001> <4141D8414242>\n<0002> <0042>\nendbfchar"
+    assert _cells(mappings, "00010002") == ["GLYPH<cmap:4141d8414242>", "B"]
+
+
+@pytest.mark.parametrize("target", ["<>", "[<> <> <> <> <>]"], ids=["string", "array"])
+def test_empty_bfrange_target_gives_no_unicode(target: str):
+    """An empty target is a glyph without Unicode, not U+0000, U+0001, ..."""
+    mappings = (
+        f"2 beginbfrange\n<0001> <0005> {target}\n<0006> <0006> <0041>\nendbfrange"
+    )
+    cells = _cells(mappings, "000100020003000400050006")
+    assert cells == ["GLYPH<cmap:>"] * 5 + ["A"]
+
+
+@pytest.mark.parametrize(
+    ("block", "junk"),
+    [
+        (
+            "3 beginbfchar\n<0001> <0041>\n<0002> <0042>\n<0003> <0043>\nendbfchar",
+            "<0002> <0058>\n<0003> <0059>\nendbfchar",
+        ),
+        (
+            "1 beginbfrange\n<0001> <0003> <0041>\nendbfrange",
+            "<0002> <0003> <0058>\nendbfrange",
+        ),
+    ],
+    ids=["bfchar", "bfrange"],
+)
+@pytest.mark.parametrize("stray", ["", ">\n"], ids=["strings", "stray-delimiter"])
+def test_end_operator_without_its_begin_is_ignored(block: str, junk: str, stray: str):
+    """Left-over bytes after a complete block do not touch its mappings.
+
+    The end operator ran again with the count of the block before it. A lone
+    `>` in front of the strings failed the whole page.
+    """
+    mappings = f"{block}\nendcmap\n{stray}{junk}"
+    assert _cells(mappings, "000100020003") == ["A", "B", "C"]
+
+
+@pytest.mark.parametrize(
+    "mappings",
+    [
+        "3 beginbfchar\n<0001> <0041>\n7 <0058>\n<0002> null\nendbfchar",
+        "3 beginbfrange\n<0001> <0001> <0041>\n<0002> 7 <0058>\n"
+        "null <0002> <0058>\nendbfrange",
+    ],
+    ids=["bfchar", "bfrange"],
+)
+def test_entry_that_is_not_made_of_strings_is_ignored(mappings: str):
+    """An operand of the wrong type drops its entry, not the page."""
+    cells = _cells(mappings, "00010002")
+    assert cells[0] == "A"
+    assert cells[1].startswith("GLYPH<c=2,"), f"code 2 has no mapping: {cells!r}"
+
+
+def test_array_target_with_a_wrong_item_keeps_the_others():
+    """An item that is not a string leaves only its own code without Unicode."""
+    mappings = "1 beginbfrange\n<0001> <0003> [<0041> 7 <0043>]\nendbfrange"
+    assert _cells(mappings, "000100020003") == ["A", "GLYPH<cmap:>", "C"]

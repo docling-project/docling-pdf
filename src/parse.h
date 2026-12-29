@@ -36,6 +36,7 @@
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <qpdf/Buffer.hh>
+#include <qpdf/QUtil.hh>
 
 // code to locate pdf-resources (eg fonts)
 #include <parse/utils/utf8_path.h>
