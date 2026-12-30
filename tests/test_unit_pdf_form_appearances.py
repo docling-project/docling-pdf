@@ -274,3 +274,145 @@ def test_form_flatten_failure_leaves_values_and_widgets_intact(unsupported):
             editor.add_metadata(infos={"Subject": "After rejected flatten"})
             checkbox = read(editor).pages[0]["/Annots"][0].get_object()
             assert "/Subtype" not in checkbox["/AP"]["/N"]["/Yes"]
+
+
+def copied_form():
+    """Every field twice: one copy is below /Fields, the other is on page 2."""
+    text = "<< /Type /Annot /Subtype /Widget /FT /Tx"
+    box = "/AS /Off /AP << /N << /Yes 17 0 R /Off 18 0 R >> >>"
+    agree = f"<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /V /Off {box}"
+    name = f"{text} /T (name) /V (old) /DA (/Helv 10 Tf 0 g) /Rect [20 150 120 170] >>"
+    city = f"{text} /T (city) /Parent 7 0 R /Rect [20 120 120 140] >>"
+    soup = "<< /Type /Annot /Subtype /Widget /Parent 14 0 R /Rect [20 60 40 80] "
+    soup += "/AS /Off /AP << /N << /soup 17 0 R /Off 18 0 R >> >> >>"
+    fish = "<< /Type /Annot /Subtype /Widget /Parent 14 0 R /Rect [60 60 80 80] "
+    fish += "/AS /Off /AP << /N << /fish 17 0 R /Off 18 0 R >> >> >>"
+    return build_pdf(
+        [
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields "
+            "[11 0 R 7 0 R 13 0 R 14 0 R] /DR << /Font << /Helv 19 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] >>",
+            "<< /Type /Page /Parent 2 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /Annots [5 0 R 6 0 R 8 0 R 9 0 R 10 0 R] >>",
+            name,
+            city,
+            "<< /T (group) /Kids [12 0 R] >>",
+            f"{agree} /Rect [20 90 40 110] >>",
+            soup,
+            fish,
+            name,
+            city,
+            f"{agree} /Rect [20 90 40 110] >>",
+            "<< /FT /Btn /Ff 32768 /T (meal) /V /Off /Kids [15 0 R 16 0 R] >>",
+            soup,
+            fish,
+            stream_object(
+                "/Type /XObject /Subtype /Form /BBox [0 0 20 20]", b"0 g 0 0 20 20 re f"
+            ),
+            stream_object("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", b""),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]
+    )
+
+
+def page_widgets(pdf):
+    """The widgets on page 2 by field name; the radio buttons have no name."""
+    return {
+        widget.get("/T"): widget
+        for widget in (item.get_object() for item in pdf.pages[1]["/Annots"])
+    }
+
+
+def test_copies_of_a_field_are_read_as_one_field_with_its_page():
+    with PdfEditor(source=copied_form()) as editor:
+        fields = er.fields(editor)
+        assert {name: field["pages"] for name, field in fields.items()} == {
+            "agree": [2],
+            "group.city": [2],
+            "meal": [2],
+            "name": [2],
+        }
+        assert fields["name"]["rects"] == [[20, 150, 120, 170]]
+        assert fields["meal"]["rects"] == [[20, 60, 40, 80], [60, 60, 80, 80]]
+        assert fields["meal"]["states"] == ["/fish", "/soup"]
+        assert not editor.has_form_on_page(page_no=1)
+        assert editor.has_form_on_page(page_no=2)
+        shown = editor.get_pages_showing_field(name="group.city")
+        assert [page.page_no for page in shown] == [2]
+
+
+def test_a_value_reaches_every_copy_of_a_field():
+    values = {"name": "Ada", "agree": True, "city": "Bern", "meal": "fish"}
+    with PdfEditor(source=copied_form()) as editor:
+        assert editor.update_form_field_values(fields=values) == 4
+        fields = er.fields(editor)
+        assert {name: field["value"] for name, field in fields.items()} == {
+            "agree": "/Yes",
+            "group.city": "Bern",
+            "meal": "/fish",
+            "name": "Ada",
+        }
+        pdf = read(editor)
+        name, group, agree, meal = (f.get_object() for f in acroform(pdf)["/Fields"])
+        shown = page_widgets(pdf)
+        assert name["/V"] == shown["name"]["/V"] == "Ada"
+        assert b"Ada" in shown["name"]["/AP"]["/N"].get_data()
+        assert group["/Kids"][0]["/V"] == shown["city"]["/V"] == "Bern"
+        assert agree["/AS"] == shown["agree"]["/AS"] == "/Yes"
+        buttons = [w.get_object()["/AS"] for w in pdf.pages[1]["/Annots"][3:]]
+        assert buttons == [w.get_object()["/AS"] for w in meal["/Kids"]]
+        assert buttons == ["/Off", "/fish"]
+
+
+def test_flattening_paints_the_new_value_of_a_copied_field():
+    with PdfEditor(source=copied_form()) as editor:
+        editor.update_form_field_values(
+            fields={"name": "Ada", "group.city": "Bern"}, flatten=True
+        )
+        assert not editor.has_form()
+        text = er.text(editor, 2)
+        assert "Ada" in text
+        assert "Bern" in text
+        assert "old" not in text
+
+
+def test_an_update_changes_every_copy_of_a_field():
+    with PdfEditor(source=copied_form()) as editor:
+        editor.update_form_field(
+            name="name",
+            new_name="full_name",
+            rect=(30, 150, 130, 170),
+            read_only=True,
+            tooltip="Your name",
+        )
+        fields = er.fields(editor)
+        assert sorted(fields) == ["agree", "full_name", "group.city", "meal"]
+        assert fields["full_name"]["rects"] == [[30, 150, 130, 170]]
+        assert fields["full_name"]["read_only"]
+        pdf = read(editor)
+        for copy in (first_field(pdf), page_widgets(pdf)["full_name"]):
+            assert copy["/T"] == "full_name"
+            assert copy["/TU"] == "Your name"
+            assert copy["/Ff"] == 1
+            assert copy["/Rect"] == [30, 150, 130, 170]
+
+
+@pytest.mark.parametrize("name", ["name", "group.city", "agree", "meal"])
+def test_removing_a_field_removes_every_copy(name):
+    with PdfEditor(source=copied_form()) as editor:
+        editor.remove_form_field(name=name)
+        left = {"name", "group.city", "agree", "meal"} - {name}
+        assert set(er.fields(editor)) == left
+        annotations = read(editor).pages[1]["/Annots"]
+        assert len(annotations) == (3 if name == "meal" else 4)
+
+
+@pytest.mark.parametrize("whole_page", [False, True])
+def test_removing_the_shown_widgets_removes_their_hidden_copies(whole_page):
+    with PdfEditor(source=copied_form()) as editor:
+        if whole_page:
+            editor.remove_page(page_no=2)
+        else:
+            assert editor.remove_annotations(subtypes="/Widget") == 5
+        assert er.fields(editor) == {}
+        assert not acroform(read(editor))["/Fields"]

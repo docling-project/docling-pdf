@@ -103,9 +103,19 @@ namespace pdflib
 
   private:
 
+    // Some writers put one copy of a field in /Fields and another on the
+    // page. Fields with the same fully qualified name and type are one field
+    // (ISO 32000-1, 12.7.3.2), so all of its dictionaries are kept together.
+    struct form_field
+    {
+      QPDFFormFieldObjectHelper field; // reached from /Fields, if any is
+      std::vector<QPDFFormFieldObjectHelper> copies; // `field` included
+      std::vector<QPDFAnnotationObjectHelper> widgets; // of all copies
+    };
+
     struct field_update
     {
-      QPDFFormFieldObjectHelper field;
+      form_field target;
       QPDFObjectHandle value;
       QPDFObjectHandle indices;
     };
@@ -147,22 +157,22 @@ namespace pdflib
     // qpdf may expose unnamed widgets as terminal fields. Resolve them to
     // their nearest named owner, preserving named fields in nested forms.
     static QPDFFormFieldObjectHelper field_of(QPDFFormFieldObjectHelper field);
-    static std::vector<QPDFFormFieldObjectHelper> fields_of(QPDFAcroFormDocumentHelper& acroform);
-    static std::vector<QPDFAnnotationObjectHelper> widgets_of(QPDFAcroFormDocumentHelper& acroform,
-                                                              QPDFFormFieldObjectHelper& field);
+    static std::vector<form_field> fields_of(QPDFAcroFormDocumentHelper& acroform);
     static std::map<QPDFObjGen, std::set<int> > widget_pages(
       QPDF& qpdf, QPDFAcroFormDocumentHelper& acroform);
 
-    // The names of a widget's normal appearances other than /Off.
-    static std::set<std::string> states_of(QPDFAcroFormDocumentHelper& acroform,
-                                           QPDFFormFieldObjectHelper& field);
+    // The widgets of a field that are on a page, or all of them if none is.
+    static std::vector<QPDFAnnotationObjectHelper> shown_widgets(
+      form_field& entry, const std::map<QPDFObjGen, std::set<int> >& pages_of);
+
+    // The names of a field's normal appearances other than /Off.
+    static std::set<std::string> states_of(form_field& entry);
 
     static std::string with_slash(const std::string& name);
 
     // The one field `name` stands for: its fully qualified name, or a
     // partial name that only one field has.
-    static QPDFFormFieldObjectHelper find_field(std::vector<QPDFFormFieldObjectHelper>& fields,
-                                                const std::string& name);
+    static form_field find_field(std::vector<form_field>& fields, const std::string& name);
 
     // The form's default font, /Helv: Helvetica in WinAnsiEncoding, present
     // in the form's default resources. Creates the form if there is none.
@@ -246,50 +256,74 @@ namespace pdflib
     return field;
   }
 
-  inline std::vector<QPDFFormFieldObjectHelper> pdf_form_ops::fields_of(QPDFAcroFormDocumentHelper& acroform)
+  inline std::vector<pdf_form_ops::form_field> pdf_form_ops::fields_of(QPDFAcroFormDocumentHelper& acroform)
   {
-    std::vector<QPDFFormFieldObjectHelper> fields;
-    std::set<QPDFObjGen> seen;
-    for(QPDFFormFieldObjectHelper field : acroform.getFormFields())
+    std::vector<form_field> fields;
+    std::map<QPDFObjGen, std::size_t> by_object;
+    std::map<std::pair<std::string, std::string>, std::size_t> by_name;
+    std::set<QPDFObjGen> in_form;
+    std::set<QPDFObjGen> seen_widgets;
+    for(QPDFFormFieldObjectHelper candidate : acroform.getFormFields())
       {
-        field = field_of(field);
-        if(seen.insert(field.getObjectHandle().getObjGen()).second)
+        QPDFFormFieldObjectHelper field = field_of(candidate);
+        QPDFObjGen id = field.getObjectHandle().getObjGen();
+        auto known = by_object.find(id);
+        if(known == by_object.end())
           {
-            fields.push_back(field);
+            std::string name = field.getFullyQualifiedName();
+            std::size_t index = fields.size();
+            if(not name.empty())
+              {
+                index = by_name.try_emplace({name, field.getFieldType()}, index).first->second;
+              }
+            if(index == fields.size())
+              {
+                fields.push_back({field, {}, {}});
+              }
+            form_field& entry = fields[index];
+            entry.copies.push_back(field);
+
+            // qpdf indexes the names of the fields below /Fields only
+            if(acroform.getFieldsWithQualifiedName(name).count(id) > 0)
+              {
+                in_form.insert(id);
+                if(in_form.count(entry.field.getObjectHandle().getObjGen()) == 0)
+                  {
+                    entry.field = field;
+                  }
+              }
+            known = by_object.emplace(id, index).first;
+          }
+        for(QPDFAnnotationObjectHelper& widget : acroform.getAnnotationsForField(candidate))
+          {
+            if(seen_widgets.insert(widget.getObjectHandle().getObjGen()).second)
+              {
+                fields[known->second].widgets.push_back(widget);
+              }
           }
       }
     return fields;
   }
 
-  inline std::vector<QPDFAnnotationObjectHelper> pdf_form_ops::widgets_of(QPDFAcroFormDocumentHelper& acroform,
-                                                                         QPDFFormFieldObjectHelper& field)
+  inline std::vector<QPDFAnnotationObjectHelper> pdf_form_ops::shown_widgets(
+    form_field& entry, const std::map<QPDFObjGen, std::set<int> >& pages_of)
   {
-    std::vector<QPDFAnnotationObjectHelper> widgets;
-    std::set<QPDFObjGen> seen;
-    QPDFObjGen owner = field.getObjectHandle().getObjGen();
-    for(QPDFFormFieldObjectHelper candidate : acroform.getFormFields())
+    std::vector<QPDFAnnotationObjectHelper> shown;
+    for(QPDFAnnotationObjectHelper& widget : entry.widgets)
       {
-        if(field_of(candidate).getObjectHandle().getObjGen() != owner)
+        if(pages_of.count(widget.getObjectHandle().getObjGen()) > 0)
           {
-            continue;
-          }
-        for(QPDFAnnotationObjectHelper& widget : acroform.getAnnotationsForField(candidate))
-          {
-            if(seen.insert(widget.getObjectHandle().getObjGen()).second)
-              {
-                widgets.push_back(widget);
-              }
+            shown.push_back(widget);
           }
       }
-    return widgets;
+    return shown.empty() ? entry.widgets : shown;
   }
 
-  inline std::set<std::string> pdf_form_ops::states_of(QPDFAcroFormDocumentHelper& acroform,
-                                                       QPDFFormFieldObjectHelper& field)
+  inline std::set<std::string> pdf_form_ops::states_of(form_field& entry)
   {
     std::set<std::string> states;
 
-    for(QPDFAnnotationObjectHelper& widget : widgets_of(acroform, field))
+    for(QPDFAnnotationObjectHelper& widget : entry.widgets)
       {
         QPDFObjectHandle appearances = widget.getAppearanceDictionary();
         if(not appearances.isDictionary())
@@ -346,10 +380,10 @@ namespace pdflib
     if(not flags(qpdf).first) { return fields; }
     QPDFAcroFormDocumentHelper acroform(qpdf);
     auto pages_of = widget_pages(qpdf, acroform);
-    for(auto& field : fields_of(acroform))
+    for(auto& entry : fields_of(acroform))
       {
         std::set<int> pages;
-        for(auto& widget : widgets_of(acroform, field))
+        for(auto& widget : entry.widgets)
           {
             auto match = pages_of.find(widget.getObjectHandle().getObjGen());
             if(match != pages_of.end())
@@ -357,7 +391,7 @@ namespace pdflib
                 pages.insert(match->second.begin(), match->second.end());
               }
           }
-        fields.try_emplace(field.getFullyQualifiedName(), pages.begin(), pages.end());
+        fields.try_emplace(entry.field.getFullyQualifiedName(), pages.begin(), pages.end());
       }
     return fields;
   }
@@ -373,8 +407,9 @@ namespace pdflib
     result["need_appearances"] = acroform.getNeedAppearances();
     auto pages_of = widget_pages(qpdf, acroform);
 
-    for(QPDFFormFieldObjectHelper& field : fields_of(acroform))
+    for(form_field& form_entry : fields_of(acroform))
       {
+        QPDFFormFieldObjectHelper& field = form_entry.field;
         nlohmann::json entry = nlohmann::json::object();
 
         entry["name"] = field.getFullyQualifiedName();
@@ -397,16 +432,16 @@ namespace pdflib
         entry["states"] = nlohmann::json::array();
         if(field.isCheckbox() or field.isRadioButton())
           {
-            for(const std::string& state : states_of(acroform, field))
+            for(const std::string& state : states_of(form_entry))
               {
                 entry["states"].push_back(state);
               }
           }
 
-        // where each widget of the field sits, [left, bottom, right, top]
+        // where each shown widget of the field sits, [left, bottom, right, top]
         entry["rects"] = nlohmann::json::array();
         std::set<int> field_pages;
-        for(QPDFAnnotationObjectHelper& widget : widgets_of(acroform, field))
+        for(QPDFAnnotationObjectHelper& widget : shown_widgets(form_entry, pages_of))
           {
             QPDFObjectHandle::Rectangle rect = utils::numeric::locale_safe_rectangle(widget.getObjectHandle().getKey("/Rect"));
             entry["rects"].push_back({rect.llx, rect.lly, rect.urx, rect.ury});
@@ -750,7 +785,7 @@ namespace pdflib
         throw pdf_edit_error(edit_error::INVALID_EDIT, "the document has no form");
       }
 
-    std::vector<QPDFFormFieldObjectHelper> fields = fields_of(acroform);
+    std::vector<form_field> fields = fields_of(acroform);
 
     auto form = qpdf.getRoot().getKey("/AcroForm");
     if(flatten_fields and form.hasKey("/XFA"))
@@ -763,12 +798,13 @@ namespace pdflib
 
     for(const auto& [name, value] : values)
       {
-        QPDFFormFieldObjectHelper field = find_field(fields, name);
+        form_field target = find_field(fields, name);
+        QPDFFormFieldObjectHelper& field = target.field;
         QPDFObjectHandle field_value;
         auto indices = QPDFObjectHandle::newNull();
         if(field.isCheckbox() or field.isRadioButton())
           {
-            std::set<std::string> states = states_of(acroform, field);
+            std::set<std::string> states = states_of(target);
             std::string state = with_slash(value);
             if(field.isCheckbox() and (value == "true" or value == "True"))
               {
@@ -809,7 +845,7 @@ namespace pdflib
                             ? QPDFObjectHandle::newNull() : QPDFObjectHandle::newUnicodeString(value);
           }
 
-        prepared.push_back({field, field_value, indices});
+        prepared.push_back({target, field_value, indices});
       }
 
     if(flatten_fields)
@@ -822,9 +858,9 @@ namespace pdflib
     bool needs_viewer = acroform.getNeedAppearances();
     for(auto& update : prepared)
       {
-        for(auto& widget : widgets_of(acroform, update.field))
+        for(auto& widget : update.target.widgets)
           {
-            auto staged = prepare_widget(qpdf, update.field, widget, update.value, true);
+            auto staged = prepare_widget(qpdf, update.target.field, widget, update.value, true);
             needs_viewer = needs_viewer or staged.needs_viewer;
             widgets.push_back(staged);
           }
@@ -832,11 +868,14 @@ namespace pdflib
 
     for(auto& update : prepared)
       {
-        auto field = update.field.getObjectHandle();
-        field.replaceKey("/V", update.value);
-        if(update.field.isChoice())
+        for(auto& copy : update.target.copies)
           {
-            field.replaceKey("/I", update.indices);
+            auto field = copy.getObjectHandle();
+            field.replaceKey("/V", update.value);
+            if(copy.isChoice())
+              {
+                field.replaceKey("/I", update.indices.shallowCopy());
+              }
           }
       }
     for(auto& widget : widgets)
@@ -870,7 +909,10 @@ namespace pdflib
     std::map<QPDFObjGen, QPDFObjectHandle> values;
     for(const auto& update : updates)
       {
-        values.insert_or_assign(update.field.getObjectHandle().getObjGen(), update.value);
+        for(auto copy : update.target.copies)
+          {
+            values.insert_or_assign(copy.getObjectHandle().getObjGen(), update.value);
+          }
       }
     std::vector<page_update> prepared;
     for(auto page : QPDFPageDocumentHelper(qpdf).getAllPages())
@@ -1037,24 +1079,24 @@ namespace pdflib
     QPDFPageDocumentHelper(qpdf).flattenAnnotations();
   }
 
-  inline QPDFFormFieldObjectHelper pdf_form_ops::find_field(std::vector<QPDFFormFieldObjectHelper>& fields,
-                                                            const std::string& name)
+  inline pdf_form_ops::form_field pdf_form_ops::find_field(std::vector<form_field>& fields,
+                                                           const std::string& name)
   {
     // Fully qualified name first; a partial name only when unambiguous.
-    for(QPDFFormFieldObjectHelper& field : fields)
+    for(form_field& entry : fields)
       {
-        if(field.getFullyQualifiedName() == name)
+        if(entry.field.getFullyQualifiedName() == name)
           {
-            return field;
+            return entry;
           }
       }
 
-    std::vector<QPDFFormFieldObjectHelper> matches;
-    for(QPDFFormFieldObjectHelper& field : fields)
+    std::vector<form_field> matches;
+    for(form_field& entry : fields)
       {
-        if(field.getPartialName() == name)
+        if(entry.field.getPartialName() == name)
           {
-            matches.push_back(field);
+            matches.push_back(entry);
           }
       }
 
@@ -1599,9 +1641,9 @@ namespace pdflib
         throw pdf_edit_error(edit_error::INVALID_EDIT, "the document has no form");
       }
 
-    std::vector<QPDFFormFieldObjectHelper> fields = fields_of(acroform);
-    QPDFFormFieldObjectHelper field = find_field(fields, name);
-    QPDFObjectHandle field_object = field.getObjectHandle();
+    std::vector<form_field> fields = fields_of(acroform);
+    form_field target = find_field(fields, name);
+    QPDFFormFieldObjectHelper& field = target.field;
 
     // ---- validate everything first ----
 
@@ -1626,16 +1668,15 @@ namespace pdflib
           }
       }
 
-    std::vector<QPDFAnnotationObjectHelper> widgets = widgets_of(acroform, field);
-
     std::array<double, 4> rect = {0.0, 0.0, 0.0, 0.0};
     if(changes.contains("rect"))
       {
         rect = rect_of(changes["rect"]);
-        if(widgets.size() != 1)
+        std::size_t shown = shown_widgets(target, widget_pages(qpdf, acroform)).size();
+        if(shown != 1)
           {
             throw pdf_edit_error(edit_error::INVALID_EDIT,
-                                 "form field '" + name + "' has " + std::to_string(widgets.size())
+                                 "form field '" + name + "' has " + std::to_string(shown)
                                  + " widgets: only a field with one widget can be given a new rectangle");
           }
       }
@@ -1699,7 +1740,7 @@ namespace pdflib
           {
             indices = QPDFObjectHandle::newNull();
           }
-        for(auto& widget : widgets)
+        for(auto& widget : target.widgets)
           {
             auto prepared = prepare_widget(qpdf, field, widget, selection, true, options);
             needs_viewer = needs_viewer or prepared.needs_viewer;
@@ -1709,28 +1750,37 @@ namespace pdflib
 
     // ---- apply ----
 
-    if(flags_changed)
+    for(auto& copy : target.copies)
       {
-        field_object.replaceKey("/Ff", QPDFObjectHandle::newInteger(flags));
-      }
-
-    if(changes.contains("tooltip"))
-      {
-        if(changes["tooltip"].is_null())
+        QPDFObjectHandle field_object = copy.getObjectHandle();
+        if(flags_changed)
           {
-            field_object.removeKey("/TU");
+            field_object.replaceKey("/Ff", QPDFObjectHandle::newInteger(flags));
           }
-        else
+
+        if(changes.contains("tooltip"))
           {
-            field_object.replaceKey("/TU", QPDFObjectHandle::newUnicodeString(changes["tooltip"].get<std::string>()));
+            if(changes["tooltip"].is_null())
+              {
+                field_object.removeKey("/TU");
+              }
+            else
+              {
+                field_object.replaceKey(
+                  "/TU", QPDFObjectHandle::newUnicodeString(changes["tooltip"].get<std::string>()));
+              }
+          }
+
+        if(options.isArray())
+          {
+            field_object.replaceKey("/Opt", options.shallowCopy());
+            field_object.replaceKey("/V", selection);
+            field_object.replaceKey("/I", indices.shallowCopy());
           }
       }
 
     if(options.isArray())
       {
-        field_object.replaceKey("/Opt", options);
-        field_object.replaceKey("/V", selection);
-        field_object.replaceKey("/I", indices);
         for(auto& widget : refreshed)
           {
             if(not widget.appearance.isNull())
@@ -1743,16 +1793,21 @@ namespace pdflib
 
     if(changes.contains("rect"))
       {
-        QPDFObjectHandle widget = widgets[0].getObjectHandle();
-        widget.replaceKey("/Rect",
-                          QPDFObjectHandle::newArray(QPDFObjectHandle::Rectangle(rect[0], rect[1], rect[2], rect[3])));
+        for(auto& widget : target.widgets)
+          {
+            widget.getObjectHandle().replaceKey(
+              "/Rect", QPDFObjectHandle::newArray(QPDFObjectHandle::Rectangle(rect[0], rect[1], rect[2], rect[3])));
+          }
 
         // Viewers map the existing appearance into the new rectangle.
       }
 
     if(changes.contains("name") and new_name != field.getPartialName())
       {
-        acroform.setFormFieldName(field, new_name);
+        for(auto& copy : target.copies)
+          {
+            acroform.setFormFieldName(copy, new_name);
+          }
       }
   }
 
@@ -1807,6 +1862,46 @@ namespace pdflib
         std::set<QPDFObjGen> active;
         prune_widgets(acroform.getKey("/Fields"), widgets, pruned, active, 0);
 
+        // A widget that is not below /Fields can be a copy of one that is.
+        // That one goes too, unless the field still has a widget on a page.
+        std::set<QPDFObjGen> removed;
+        for(const auto& widget : widgets)
+          {
+            removed.insert(widget.getObjGen());
+          }
+        std::set<QPDFObjGen> unreached = removed;
+        for(const auto& widget : pruned)
+          {
+            unreached.erase(widget.getObjGen());
+          }
+        if(not unreached.empty())
+          {
+            QPDFAcroFormDocumentHelper form(qpdf);
+            auto pages_of = widget_pages(qpdf, form);
+            std::vector<QPDFObjectHandle> hidden;
+            for(auto& entry : fields_of(form))
+              {
+                bool affected = false;
+                bool shown = false;
+                std::vector<QPDFObjectHandle> rest;
+                for(auto& widget : entry.widgets)
+                  {
+                    auto id = widget.getObjectHandle().getObjGen();
+                    affected = affected or unreached.count(id) > 0;
+                    if(removed.count(id) == 0)
+                      {
+                        shown = shown or pages_of.count(id) > 0;
+                        rest.push_back(widget.getObjectHandle());
+                      }
+                  }
+                if(affected and not shown)
+                  {
+                    hidden.insert(hidden.end(), rest.begin(), rest.end());
+                  }
+              }
+            prune_widgets(acroform.getKey("/Fields"), hidden, pruned, active, 0);
+          }
+
         auto order = acroform.getKey("/CO");
         if(order.isArray())
           {
@@ -1837,12 +1932,11 @@ namespace pdflib
         throw pdf_edit_error(edit_error::INVALID_EDIT, "the document has no form");
       }
 
-    std::vector<QPDFFormFieldObjectHelper> fields = fields_of(acroform);
-    QPDFFormFieldObjectHelper field = find_field(fields, name);
-    QPDFObjectHandle field_object = field.getObjectHandle();
+    std::vector<form_field> fields = fields_of(acroform);
+    form_field target = find_field(fields, name);
 
     std::set<QPDFObjGen> widget_ids;
-    for(QPDFAnnotationObjectHelper& widget : widgets_of(acroform, field))
+    for(QPDFAnnotationObjectHelper& widget : target.widgets)
       {
         widget_ids.insert(widget.getObjectHandle().getObjGen());
       }
@@ -1882,23 +1976,27 @@ namespace pdflib
 
     // the field leaves the form: from its parent's /Kids when it has a
     // parent, from the form's /Fields otherwise
-    QPDFObjectHandle parent = field_object.getKey("/Parent");
-    QPDFObjectHandle kids = parent.isDictionary() ? parent.getKey("/Kids") : QPDFObjectHandle::newNull();
-    if(kids.isArray())
+    for(auto& copy : target.copies)
       {
-        for(int index = kids.getArrayNItems() - 1; index >= 0; index--)
+        QPDFObjectHandle field_object = copy.getObjectHandle();
+        QPDFObjectHandle parent = field_object.getKey("/Parent");
+        QPDFObjectHandle kids = parent.isDictionary() ? parent.getKey("/Kids") : QPDFObjectHandle::newNull();
+        if(kids.isArray())
           {
-            QPDFObjectHandle kid = kids.getArrayItem(index);
-            if(kid.isIndirect() and kid.getObjGen() == field_object.getObjGen())
+            for(int index = kids.getArrayNItems() - 1; index >= 0; index--)
               {
-                kids.eraseItem(index);
+                QPDFObjectHandle kid = kids.getArrayItem(index);
+                if(kid.isIndirect() and kid.getObjGen() == field_object.getObjGen())
+                  {
+                    kids.eraseItem(index);
+                  }
               }
+            acroform.invalidateCache();
           }
-        acroform.invalidateCache();
-      }
-    else
-      {
-        acroform.removeFormFields({field_object.getObjGen()});
+        else
+          {
+            acroform.removeFormFields({field_object.getObjGen()});
+          }
       }
   }
 

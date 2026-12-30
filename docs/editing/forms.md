@@ -36,6 +36,10 @@ two widgets that display the same value and update together. The distinction
 lets the PDF store shared field data alongside each widget's placement and
 appearance.
 
+Some PDFs hold a field twice, with one copy in the form and another on the
+page. Fields with the same fully qualified name and type are one field:
+reads report the widgets that are on a page, and edits change every copy.
+
 `pages` lists distinct one-based page numbers. `rects` contains one
 `[left, bottom, right, top]` list per widget, in default PDF user space. Each box comes from the widget's PDF `/Rect` entry. The
 lists cannot be paired by position because several widgets can occupy the
