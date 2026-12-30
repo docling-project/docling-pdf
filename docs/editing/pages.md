@@ -31,10 +31,10 @@ spacing. Neither promises character-for-character agreement with pypdf.
 Visitor functions and other pypdf text extraction options are unavailable.
 
 The page's cells carry a `visibility`: `TextVisibility.painted`, or why the
-text leaves no ink (`invisible` for rendering mode 3, `clip_only` for mode 7
+text cannot be seen (`invisible` for rendering mode 3, `clip_only` for mode 7
 never painted through, `clipped_out` outside the clip, `transparent` at alpha
-0, `occluded` under a later opaque fill or image). The text that leaves no ink
-is a filter on the cells, of one page or of every page:
+0, `occluded` under a later opaque fill or image, `too_small` in type under
+0.5 pt beside larger text). The text that cannot be seen is a filter on the cells, of one page or of every page:
 
 ```python
 from docling_pdf import CellKind, PdfEditor, TextVisibility

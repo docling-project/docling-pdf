@@ -767,7 +767,8 @@ namespace
   };
   static_assert(sizeof(pdflib::text_visibility_name) == sizeof(std::int32_t), "visibility is read as I32");
   static_assert(pdflib::TEXT_VISIBILITY_PAINTED == DPDF_TEXT_VISIBILITY_PAINTED
-                  and pdflib::TEXT_VISIBILITY_OCCLUDED == DPDF_TEXT_VISIBILITY_OCCLUDED,
+                  and pdflib::TEXT_VISIBILITY_OCCLUDED == DPDF_TEXT_VISIBILITY_OCCLUDED
+                  and pdflib::TEXT_VISIBILITY_TOO_SMALL == DPDF_TEXT_VISIBILITY_TOO_SMALL,
                 "DPDF_TEXT_VISIBILITY_* are the engine's values");
 
   // x0 ... y1 of SHAPES are the computed bounds (dpdf_table::bounds), not in this list.

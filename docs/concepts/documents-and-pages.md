@@ -136,7 +136,7 @@ Every cell has the same fields:
 | `font_name`, `font_key`, `space_width` | the font's name (`/Helvetica`), its resource key (`/F1`), the width of a space |
 | `rendering_mode`, `left_to_right`, `widget` | the PDF text rendering mode, the writing direction, text from a form field |
 | `has_clip_bbox`, `clip_x0` ... `clip_y1` | the clip box the text was painted under ([clipped text](text.md#clipped-text)) |
-| `visibility` | whether the text leaves ink on the page, and if not, why ([hidden text](text.md#hidden-text)) |
+| `visibility` | whether the text can be seen on the page, and if not, why ([hidden text](text.md#hidden-text)) |
 | `mcid`, `artifact_type`, `artifact_subtype` | the marked-content id of tagged PDF, and the artifact type (`/Pagination`, ...) |
 
 A page also gives its text as one string: **plain** (the line cells, one per line) or **layout** (the words on a

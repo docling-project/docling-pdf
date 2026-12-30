@@ -690,6 +690,7 @@ namespace pdflib
     // Before any sanitizer reorders or drops cells: the tracker identifies
     // glyphs by their drawing order and compares them in page space.
     stream_decoder.apply_text_visibility();
+    text_visibility_tracker::apply_text_size(page_cells, page_dimension.get_user_unit());
   }
 
   void pdf_decoder<PAGE>::load_acroform_dr_fonts()

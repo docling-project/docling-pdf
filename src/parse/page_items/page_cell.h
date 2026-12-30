@@ -137,7 +137,13 @@ namespace pdflib
     double text_advance_y = 0.0;
     double writing_axis_x = 1.0;
     double writing_axis_y = 0.0;
+    // The font size in page units, through the text matrix and the CTM, up
+    // and along the line (the latter with the horizontal scaling, Tz).
     double nominal_text_height = 0.0;
+    double nominal_text_width = 0.0;
+    // A Type 3 font sets its own glyph scale in /FontMatrix, so its font size
+    // does not say how large its glyphs are (9.6.5).
+    bool   is_type3_font = false;
     // How far the character spacing (Tc) in force moves the next glyph
     // after this one, along the writing axis, in page units. A gap of
     // exactly this much is letter spacing, not a word gap.
@@ -182,9 +188,11 @@ namespace pdflib
     // Whether the glyph puts ink on the page (see text_visibility_name). Set
     // when the glyph is shown, and revised once the page has been painted:
     // a later paint inside a Tr 7 clip shows the glyph, a later opaque paint
-    // over it hides it. Words and lines never mix painted glyphs with glyphs
-    // that paint nothing (invisible, clip-only, transparent); an aggregate is
-    // clipped out or occluded only when none of its glyphs is painted.
+    // over it hides it, and the page's other text says whether it is too
+    // small to see. Words and lines never mix painted glyphs with glyphs that
+    // show nothing (invisible, clip-only, transparent, too small); an
+    // aggregate is clipped out or occluded only when none of its glyphs is
+    // painted.
     // Consumers should read this instead of inferring visibility from
     // `rendering_mode`. Not part of the positional JSON record.
     text_visibility_name visibility = TEXT_VISIBILITY_PAINTED;

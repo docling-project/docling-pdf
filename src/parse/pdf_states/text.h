@@ -963,6 +963,15 @@ namespace pdflib
         nominal_top_x - cell.text_origin_x,
         nominal_top_y - cell.text_origin_y);
 
+      double nominal_end_x = 0.0;
+      double nominal_end_y = 0.0;
+      map_text_point(font_size * h_scaling, rise,
+                     nominal_end_x, nominal_end_y);
+      cell.nominal_text_width = std::hypot(
+        nominal_end_x - cell.text_origin_x,
+        nominal_end_y - cell.text_origin_y);
+      cell.is_type3_font = font.is_type3();
+
       // Character spacing is added after every glyph (ISO 32000-1, 9.3.2),
       // in the same direction the cursor moves after this one.
       if(cell.has_text_placement and char_spacing != 0.0)

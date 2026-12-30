@@ -941,14 +941,15 @@ NB_MODULE(_native, m)
 
   nb::enum_<dp::TextMode>(m, "TextMode").value("plain", dp::TextMode::plain).value("layout", dp::TextMode::layout);
   nb::enum_<dp::TextVisibility>(m, "TextVisibility", nb::is_arithmetic(),
-                                "Cell.visibility: whether a cell's glyphs leave ink on the page, and if not, why "
+                                "Cell.visibility: whether a cell's glyphs can be seen on the page, and if not, why "
                                 "(spec §8.1).")
     .value("painted", dp::TextVisibility::painted)
     .value("invisible", dp::TextVisibility::invisible)
     .value("clip_only", dp::TextVisibility::clip_only)
     .value("clipped_out", dp::TextVisibility::clipped_out)
     .value("transparent", dp::TextVisibility::transparent)
-    .value("occluded", dp::TextVisibility::occluded);
+    .value("occluded", dp::TextVisibility::occluded)
+    .value("too_small", dp::TextVisibility::too_small);
 
   nb::enum_<dp::PageBoundary>(m, "PageBoundary")
     .value("crop", dp::PageBoundary::crop)

@@ -71,7 +71,7 @@ pub enum TextMode {
     Layout = sys::DPDF_TEXT_LAYOUT,
 }
 
-/// [`CellTable::visibility`]'s values: whether a cell's glyphs leave ink on the page, and if not, why
+/// [`CellTable::visibility`]'s values: whether a cell's glyphs can be seen on the page, and if not, why
 /// (spec §8.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -89,6 +89,8 @@ pub enum TextVisibility {
     Transparent = sys::DPDF_TEXT_VISIBILITY_TRANSPARENT,
     /// Covered entirely by a later opaque paint ([`DecodeOptions::detect_occluded_text`](crate::DecodeOptions)).
     Occluded = sys::DPDF_TEXT_VISIBILITY_OCCLUDED,
+    /// Set in type too small to see beside the page's text.
+    TooSmall = sys::DPDF_TEXT_VISIBILITY_TOO_SMALL,
     /// A value newer than this crate (output value sets may grow, spec §1.6): the C number.
     Unrecognized(i32),
 }
@@ -103,6 +105,7 @@ impl TextVisibility {
             sys::DPDF_TEXT_VISIBILITY_CLIPPED_OUT => TextVisibility::ClippedOut,
             sys::DPDF_TEXT_VISIBILITY_TRANSPARENT => TextVisibility::Transparent,
             sys::DPDF_TEXT_VISIBILITY_OCCLUDED => TextVisibility::Occluded,
+            sys::DPDF_TEXT_VISIBILITY_TOO_SMALL => TextVisibility::TooSmall,
             other => TextVisibility::Unrecognized(other),
         }
     }
@@ -116,6 +119,7 @@ impl TextVisibility {
             TextVisibility::ClippedOut => sys::DPDF_TEXT_VISIBILITY_CLIPPED_OUT,
             TextVisibility::Transparent => sys::DPDF_TEXT_VISIBILITY_TRANSPARENT,
             TextVisibility::Occluded => sys::DPDF_TEXT_VISIBILITY_OCCLUDED,
+            TextVisibility::TooSmall => sys::DPDF_TEXT_VISIBILITY_TOO_SMALL,
             TextVisibility::Unrecognized(code) => code,
         }
     }
@@ -1244,5 +1248,17 @@ mod tests {
         );
         assert_eq!(ImageFormat::from_code(99), ImageFormat::Unrecognized(99));
         assert_eq!(ColorModel::from_code(99), ColorModel::Unrecognized(99));
+    }
+
+    #[test]
+    fn text_too_small_to_see_has_its_own_value() {
+        assert_eq!(
+            TextVisibility::from_code(sys::DPDF_TEXT_VISIBILITY_TOO_SMALL),
+            TextVisibility::TooSmall
+        );
+        assert_eq!(
+            TextVisibility::TooSmall.code(),
+            sys::DPDF_TEXT_VISIBILITY_TOO_SMALL
+        );
     }
 }

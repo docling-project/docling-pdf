@@ -107,7 +107,7 @@ typedef int32_t dpdf_box;
 #define DPDF_TEXT_PLAIN  1
 #define DPDF_TEXT_LAYOUT 2
 
-/* A cell's visibility column (spec §8.1): whether its glyphs leave ink on the page, and if not, why. An output
+/* A cell's visibility column (spec §8.1): whether its glyphs can be seen on the page, and if not, why. An output
  * value set: it may grow (spec §1.6). */
 #define DPDF_TEXT_VISIBILITY_PAINTED     0 /* filled and/or stroked */
 #define DPDF_TEXT_VISIBILITY_INVISIBLE   1 /* Tr 3: neither filled nor stroked */
@@ -115,6 +115,7 @@ typedef int32_t dpdf_box;
 #define DPDF_TEXT_VISIBILITY_CLIPPED_OUT 3 /* entirely outside the clip in force */
 #define DPDF_TEXT_VISIBILITY_TRANSPARENT 4 /* every paint its mode uses has alpha 0 */
 #define DPDF_TEXT_VISIBILITY_OCCLUDED    5 /* covered entirely by a later opaque paint */
+#define DPDF_TEXT_VISIBILITY_TOO_SMALL   6 /* set in type too small to see beside the page's text */
 
 #define DPDF_DTYPE_F64       1
 #define DPDF_DTYPE_I32       2
