@@ -336,6 +336,7 @@ namespace pdflib
     TEXT_VISIBILITY_CLIPPED_OUT,  // entirely outside the clip in force (8.5.4)
     TEXT_VISIBILITY_TRANSPARENT,  // every paint the mode uses has alpha 0 (11.6.4.4)
     TEXT_VISIBILITY_OCCLUDED,     // fully covered by a later opaque paint (8.1)
+    TEXT_VISIBILITY_TOO_SMALL,    // set too small to see beside the page's text
   };
 
   inline std::string to_string(text_visibility_name name)
@@ -348,6 +349,7 @@ namespace pdflib
       case TEXT_VISIBILITY_CLIPPED_OUT: return "clipped-out";
       case TEXT_VISIBILITY_TRANSPARENT: return "transparent";
       case TEXT_VISIBILITY_OCCLUDED:    return "occluded";
+      case TEXT_VISIBILITY_TOO_SMALL:   return "too-small";
       }
 
     return "painted";

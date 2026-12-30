@@ -3,7 +3,7 @@
 encrypted.pdf, password_aes256.pdf, password_rc4.pdf, password_raw.pdf, content.pdf, images.pdf, jpx.pdf, docinfo.pdf, docinfo_damaged.pdf, editor.pdf, destinations.pdf,
 image_name.pdf, rotated.pdf, form_self.pdf, form_cycle.pdf, form_deep.pdf,
 form_appearance_deep.pdf, form_smask_deep.pdf, inverted_rect.pdf, offset_crop.pdf, annotations.pdf, decoded.pdf,
-shape_lines.pdf, fractional.pdf, pattern_image.pdf, pattern_nested.pdf, visibility.pdf, not_a_pdf.bin).
+shape_lines.pdf, fractional.pdf, pattern_image.pdf, pattern_nested.pdf, visibility.pdf, tiny_text.pdf, not_a_pdf.bin).
 
 Run from the repository root: `uv run python tests/conformance/make_fixtures.py`.
 The files are not in git: they live in the conformance/ folder of the regression
@@ -802,6 +802,25 @@ def visibility_pdf() -> bytes:
     )
 
 
+def tiny_text_pdf() -> bytes:
+    """A value between two labels for screen readers, set in 0.13 pt, that end and start where it does."""
+    return build_pdf(
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+            FONT,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >>"
+            " /Contents 5 0 R >>",
+            content_stream(
+                "BT /F1 12 Tf 72 700 Td (Paid) Tj ET\n"
+                "BT /F1 0.13 Tf 299.8 700 Td (Out) Tj ET\n"
+                "BT /F1 12 Tf 300 700 Td (184.20) Tj ET\n"
+                "BT /F1 0.13 Tf 336.7 700 Td (.) Tj ET\n"
+            ),
+        ]
+    )
+
+
 if __name__ == "__main__":
     (HERE / "slice.pdf").write_bytes(slice_pdf())
     (HERE / "pages.pdf").write_bytes(pages_pdf())
@@ -839,6 +858,7 @@ if __name__ == "__main__":
     (HERE / "decoded.pdf").write_bytes(decoded_pdf())
     (HERE / "shape_lines.pdf").write_bytes(shape_lines_pdf())
     (HERE / "visibility.pdf").write_bytes(visibility_pdf())
+    (HERE / "tiny_text.pdf").write_bytes(tiny_text_pdf())
     (HERE / "fractional.pdf").write_bytes(fractional_pdf())
     (HERE / "pattern_image.pdf").write_bytes(pattern_image_pdf())
     (HERE / "pattern_nested.pdf").write_bytes(pattern_nested_pdf())

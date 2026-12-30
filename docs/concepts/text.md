@@ -119,8 +119,8 @@ The page shows about the first 30 points of `Clipped`. Clip paths are tracked ev
 
 ## Hidden text
 
-Every char, word and line cell says whether its glyphs leave ink on the page: `visibility` is `painted`, or the
-reason it is not:
+Every char, word and line cell says whether its glyphs can be seen on the page: `visibility` is `painted`, or the
+reason they cannot:
 
 | Visibility | The text |
 |---|---|
@@ -130,9 +130,10 @@ reason it is not:
 | `clipped_out` | is entirely outside the clip in force |
 | `transparent` | is painted with alpha 0 |
 | `occluded` | is covered entirely by a later opaque fill or image |
+| `too_small` | is set in type under 0.5 pt and under 1/8 of the usual text height of the page |
 
 Hidden text is the cells whose visibility is not `painted`. Words and lines never mix painted text with text that
-paints nothing.
+paints nothing or is too small to see.
 
 ```python
 import docling_pdf as dp
@@ -154,6 +155,11 @@ Occlusion is found for an axis-aligned rectangle fill or an image without a mask
 known exactly; it needs the clip, so `keep_shapes` or `keep_clips`. `detect_occluded_text=False` turns it off,
 and such text then reads `painted`. When a page is asked whether text touches a box (`intersects`), only painted
 text counts.
+
+Some PDFs carry labels for screen readers beside the visible values, in type of about 0.1 pt; these are `too_small`.
+The size is the font size after the text matrix and the page's transforms, not the height of the glyph, so a full stop
+in normal text is `painted`. Text whose font size does not say how large it is, in a Type 3 font or in a font with a box
+of several times its size, is not `too_small`.
 
 The visibility values may grow in a later release: code that reads them should treat an unknown value as hidden
 text.

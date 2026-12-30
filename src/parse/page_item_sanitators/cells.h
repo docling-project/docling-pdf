@@ -429,8 +429,8 @@ namespace pdflib
      *
      * Each glyph carries its visibility class (`visibility`, see
      * text_visibility_name): painted, invisible (Tr 3), clip-only (Tr 7),
-     * clipped out, transparent or occluded. Consumers keep or drop these
-     * classes separately, and a word or line cell carries one class, so the
+     * clipped out, transparent, occluded or too small. Consumers keep or drop
+     * these classes separately, and a word or line cell carries one class, so the
      * glyphs of different classes, by `contraction_class()`, are contracted
      * apart; glyphs hidden only by the clip or a later opaque paint go with
      * the painted ones, and `line_class()` then keeps a wholly occluded word

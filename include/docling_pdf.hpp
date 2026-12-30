@@ -1736,7 +1736,7 @@ namespace docling_pdf
     layout = DPDF_TEXT_LAYOUT,
   };
 
-  // CellTable::visibility: whether a cell's glyphs leave ink on the page, and if not, why (spec §8.1). An output
+  // CellTable::visibility: whether a cell's glyphs can be seen on the page, and if not, why (spec §8.1). An output
   // value set: it may grow (spec §1.6).
   enum class TextVisibility : std::int32_t
   {
@@ -1746,6 +1746,7 @@ namespace docling_pdf
     clipped_out = DPDF_TEXT_VISIBILITY_CLIPPED_OUT,
     transparent = DPDF_TEXT_VISIBILITY_TRANSPARENT,
     occluded = DPDF_TEXT_VISIBILITY_OCCLUDED,
+    too_small = DPDF_TEXT_VISIBILITY_TOO_SMALL,
   };
 
   // Page::shape_lines: which axis-aligned stroked segments, within `tolerance` of the axis.

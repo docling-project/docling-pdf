@@ -70,7 +70,7 @@ class TextMode(enum.Enum):
 
 class TextVisibility(enum.IntEnum):
     """
-    Cell.visibility: whether a cell's glyphs leave ink on the page, and if not, why (spec §8.1).
+    Cell.visibility: whether a cell's glyphs can be seen on the page, and if not, why (spec §8.1).
     """
 
     painted = 0
@@ -84,6 +84,8 @@ class TextVisibility(enum.IntEnum):
     transparent = 4
 
     occluded = 5
+
+    too_small = 6
 
 class PageBoundary(enum.Enum):
     crop = 2

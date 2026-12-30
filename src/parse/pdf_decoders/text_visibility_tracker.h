@@ -80,7 +80,8 @@ namespace pdflib
    * decoder reports text objects, paints and graphics-state depth here while
    * it decodes a page (form XObjects share the tracker of their page), and
    * the page decoder applies the result to the page's cells once the whole
-   * content stream is decoded.
+   * content stream is decoded. A third, whether text is too small to see
+   * beside the rest of the page, is decided then as well.
    */
   class text_visibility_tracker
   {
@@ -116,7 +117,45 @@ namespace pdflib
     // set, a painted glyph under a later opaque cover is occluded.
     void apply(page_item<PAGE_CELLS>& cells, bool detect_occlusion) const;
 
+    /**
+     * @brief Marks the glyphs that are set too small to see.
+     *
+     * Some producers write labels for screen readers (column headings, a full
+     * stop after each value) in type of about 0.1 pt beside the visible text.
+     * A glyph is too small when its font size, up and along the line, is under
+     * 1/2 pt and under 1/8 of the usual text height of the page. At 1/2 pt a
+     * digit is about 0.35 pt high, three dots at 600 dpi, while the print
+     * inside a figure that was scaled down does come close to 1 pt; the ratio
+     * keeps pages that are drawn small as a whole. The size comes from the
+     * text matrix and the CTM, so a full stop in body text, whose ink is tiny,
+     * or a font whose descriptor gives its glyphs no height are not taken for
+     * small type.
+     *
+     * Where the font size does not say how large the glyphs are, they stay
+     * painted: in a Type 3 font, whose /FontMatrix sets the scale (9.6.5), and
+     * where the box of the glyph is twice the limit or higher.
+     *
+     * This reason wins over the clip and a later cover, because words join
+     * glyphs hidden by those two with the painted ones beside them. Glyphs
+     * that paint nothing keep their own reason. Call it after `apply()`.
+     *
+     * @par Complexity O(n), and O(n log n) on pages with type under 1/2 pt.
+     */
+    static void apply_text_size(page_item<PAGE_CELLS>& cells, double user_unit);
+
   private:
+
+    static constexpr double smallest_visible_size = 0.5;       // points
+    static constexpr double smallest_visible_fraction = 0.125; // of the usual text height
+
+    // Painted, or hidden only by the clip or a later cover.
+    static bool has_ink(const page_item<PAGE_CELL>& cell);
+    static double nominal_size(const page_item<PAGE_CELL>& cell);
+    static double box_width(const page_item<PAGE_CELL>& cell);
+    static double box_height(const page_item<PAGE_CELL>& cell);
+    static bool is_blank(const page_item<PAGE_CELL>& cell);
+    // The median height of the painted text, weighted by glyph width.
+    static double usual_text_height(page_item<PAGE_CELLS>& cells);
 
     static std::array<double, 4> glyph_box(const page_item<PAGE_CELL>& cell);
 
@@ -400,6 +439,83 @@ namespace pdflib
                 break;
               }
           }
+      }
+  }
+
+  inline double text_visibility_tracker::box_width(const page_item<PAGE_CELL>& cell)
+  {
+    return std::hypot(cell.r_x1 - cell.r_x0, cell.r_y1 - cell.r_y0);
+  }
+
+  inline double text_visibility_tracker::box_height(const page_item<PAGE_CELL>& cell)
+  {
+    return std::hypot(cell.r_x3 - cell.r_x0, cell.r_y3 - cell.r_y0);
+  }
+
+  inline bool text_visibility_tracker::has_ink(const page_item<PAGE_CELL>& cell)
+  {
+    return cell.visibility == TEXT_VISIBILITY_PAINTED or
+           cell.visibility == TEXT_VISIBILITY_CLIPPED_OUT or
+           cell.visibility == TEXT_VISIBILITY_OCCLUDED;
+  }
+
+  inline double text_visibility_tracker::nominal_size(const page_item<PAGE_CELL>& cell)
+  {
+    return std::max(cell.nominal_text_height, cell.nominal_text_width);
+  }
+
+  inline bool text_visibility_tracker::is_blank(const page_item<PAGE_CELL>& cell)
+  {
+    return cell.text.find_first_not_of(" \t\r\n") == std::string::npos;
+  }
+
+  inline double text_visibility_tracker::usual_text_height(page_item<PAGE_CELLS>& cells)
+  {
+    std::vector<std::pair<double, double>> heights; // and the width set in it
+    double total = 0.0;
+    for(const auto& cell : cells)
+      {
+        if(cell.visibility != TEXT_VISIBILITY_PAINTED or is_blank(cell)) { continue; }
+
+        const double height = std::max(cell.nominal_text_height, box_height(cell));
+        const double width = box_width(cell);
+        if(not std::isfinite(height) or not std::isfinite(width)) { continue; }
+
+        heights.emplace_back(height, width);
+        total += width;
+      }
+
+    std::sort(heights.begin(), heights.end());
+    double seen = 0.0;
+    for(const auto& [height, width] : heights)
+      {
+        seen += width;
+        if(seen >= 0.5 * total) { return height; }
+      }
+    return 0.0;
+  }
+
+  inline void text_visibility_tracker::apply_text_size(page_item<PAGE_CELLS>& cells,
+                                                       double user_unit)
+  {
+    double limit = smallest_visible_size / (user_unit > 0.0 ? user_unit : 1.0);
+
+    auto set_below = [](const page_item<PAGE_CELL>& cell, double size)
+      {
+        return has_ink(cell) and cell.has_text_placement and not cell.is_type3_font and
+               nominal_size(cell) < size and box_height(cell) < 2.0 * size;
+      };
+
+    const bool any = std::any_of(cells.begin(), cells.end(),
+                                 [&](const page_item<PAGE_CELL>& cell)
+                                 { return set_below(cell, limit); });
+    if(not any) { return; }
+
+    limit = std::min(limit, smallest_visible_fraction * usual_text_height(cells));
+
+    for(auto& cell : cells)
+      {
+        if(set_below(cell, limit)) { cell.visibility = TEXT_VISIBILITY_TOO_SMALL; }
       }
   }
 
