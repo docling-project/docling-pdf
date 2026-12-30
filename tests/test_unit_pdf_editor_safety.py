@@ -273,6 +273,79 @@ def test_field_page_lookup_tracks_the_live_page_list():
             editor.get_pages_showing_field(name="group.shared")
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda e: e.add_metadata({"/A": "x", "": "y"}),
+        lambda e: e.set_page_label(3, 2),
+        lambda e: e.remove_outline_item(item_id=9999),
+        lambda e: e.move_outline_item(item_id=9999),
+        lambda e: e.remove_form_field(name="nosuch"),
+        lambda e: e.set_need_appearances_writer(),
+        lambda e: e.draw_text(1, text="Ж", x=10, y=10),
+        lambda e: e.draw_text(1, text="a", x=10, y=10, size=0),
+        lambda e: e.add_link(page_no=1, rect=(50, 50, 10, 10), target_page_no=2),
+        lambda e: e.add_text_field(page_no=1, name="", rect=(10, 10, 50, 30)),
+        lambda e: e.add_annotation(page_no=1, annotation={"/Subtype": "/Bogus"}),
+    ],
+    ids=[
+        "add-metadata",
+        "set-page-label",
+        "remove-outline-item",
+        "move-outline-item",
+        "remove-form-field",
+        "need-appearances",
+        "draw-text-character",
+        "draw-text-size",
+        "add-link",
+        "add-text-field",
+        "add-annotation",
+    ],
+)
+def test_a_refused_first_edit_leaves_the_editor_unmodified(edit):
+    with PdfEditor(source=THREE) as editor:
+        page = editor.get_page(page_no=2)
+        original = bytes(editor.to_bytes())
+
+        with pytest.raises(dp.Error):
+            edit(editor)
+
+        assert not editor.is_modified
+        assert bytes(editor.to_bytes()) == original
+        assert page.page_no == 2
+        assert er.text(editor, 2) == "beta"
+
+        # the editor still edits after it
+        editor.draw_text(1, text="later", x=10, y=10)
+        editor.remove_page(page_no=2)
+        assert editor.is_modified
+        with PdfReader(editor.to_bytes()) as saved:
+            assert len(saved.pages) == 2
+            assert "later" in saved.pages[0].extract_text()
+
+
+def test_a_refused_later_edit_keeps_the_earlier_ones():
+    with PdfEditor(source=THREE) as editor:
+        editor.remove_page(page_no=1)
+        original = bytes(editor.to_bytes())
+        with pytest.raises(dp.Error):
+            editor.draw_text(1, text="a", x=10, y=10, size=0)
+        assert editor.is_modified
+        assert bytes(editor.to_bytes()) == original
+        assert editor.page_count() == 2
+
+
+def test_refused_metadata_writes_no_key():
+    # "/-A" sorts before the empty name "/"
+    with PdfEditor() as editor:
+        editor.insert_blank_page(1, width=100, height=100)
+        original = bytes(editor.to_bytes())
+        assert b"/Info" not in original
+        with pytest.raises(dp.InvalidEditError, match="empty"):
+            editor.add_metadata({"-A": "x", "/": "y"})
+        assert bytes(editor.to_bytes()) == original
+
+
 def test_empty_append_does_not_open_a_source_or_start_an_edit(tmp_path):
     absent = tmp_path / "does-not-exist.pdf"
     with PdfEditor(source=THREE) as editor, PdfWriter(THREE) as writer:

@@ -3082,7 +3082,7 @@ DPDF_API dpdf_status dpdf_editor_is_modified(const dpdf_editor_t* editor, bool* 
   if(editor == nullptr or modified == nullptr) { return DPDF_ERR_INVALID_ARGUMENT; }
   try
     {
-      *modified = editor->engine.is_editing(); // B43: also true after a refused first edit
+      *modified = editor->engine.is_editing();
     }
   catch(...)
     {

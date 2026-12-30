@@ -679,7 +679,7 @@ DPDF_API dpdf_status dpdf_editor_open(const dpdf_source_t* source, uint32_t flag
  * DPDF_ERR_INVALID_ARGUMENT. */
 DPDF_API dpdf_status dpdf_editor_create_empty(uint32_t flags, dpdf_editor_t** out, dpdf_error_t** err);
 DPDF_API dpdf_status dpdf_editor_page_count(const dpdf_editor_t* editor, int32_t* count, dpdf_error_t** err);
-/* True once the editor works on its own copy of the document (also after a refused first edit, B43). */
+/* True once the editor works on its own copy of the document; a refused first edit leaves it false. */
 DPDF_API dpdf_status dpdf_editor_is_modified(const dpdf_editor_t* editor, bool* modified);
 /* Page `page_number` (1-based) of the current document, decoded now under the editor's lock with the
  * decode options of `options_or_null` (its document and selection are ignored; NULL: the defaults);

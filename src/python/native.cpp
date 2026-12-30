@@ -1761,7 +1761,7 @@ NB_MODULE(_native, m)
       nb::kw_only(), nb::arg("source"), nb::arg("strict"), nb::arg("read_only"), nb::arg("preserve_page_labels"),
       "Private: Python's PdfEditor.open().")
     .def_prop_ro("is_modified", [](py_editor& e) { return e.call([](dp::PdfEditor& o) { return o.is_modified(); }); },
-                 "True once the editor works on its own copy (also after a refused first edit, B43).")
+                 "True once the editor works on its own copy; a refused first edit leaves it false.")
     .def("page_count", [](py_editor& e) { return e.call([](dp::PdfEditor& o) { return o.page_count(); }); });
   def_with_decode_options<false, py_editor&, int>(
     editor, "page",

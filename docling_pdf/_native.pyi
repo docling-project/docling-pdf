@@ -2192,7 +2192,7 @@ class PdfEditor:
     @property
     def is_modified(self) -> bool:
         """
-        True once the editor works on its own copy (also after a refused first edit, B43).
+        True once the editor works on its own copy; a refused first edit leaves it false.
         """
 
     def page_count(self) -> int: ...

@@ -329,8 +329,8 @@ namespace docling
     template<typename function_type>
     decltype(auto) edit_document(function_type&& function);
 
-    // For operations that validate and prepare everything before changing
-    // the live graph. Keep the source decoder until the first edit succeeds.
+    // Every edit of the document goes through here. When the first edit fails,
+    // the destination is dropped again and the editor is back to reading.
     template<typename function_type>
     decltype(auto) stage_edit(function_type&& function);
 
@@ -504,15 +504,11 @@ namespace docling
   template<typename function_type>
   decltype(auto) docling_editor::edit_document(function_type&& function)
   {
-    std::lock_guard<std::recursive_mutex> lock(parser_mutex);
-
-    return guarded([this, &function]() {
-      ensure_destination();
-
+    return stage_edit([&](QPDF& qpdf) {
       // before the change: a failure half way still invalidates the snapshot
       touch(false);
 
-      return function(*destination);
+      return function(qpdf);
     });
   }
 
@@ -523,6 +519,7 @@ namespace docling
 
     return guarded([&]() {
       bool first_edit = (destination == nullptr);
+      const std::int64_t generation = current_generation;
       ensure_destination(true);
       auto finish = [&]() {
         if(first_edit)
@@ -548,6 +545,11 @@ namespace docling
         {
           if(first_edit)
             {
+              // the source has the page list the caller's handles were taken from
+              current_generation = generation;
+
+              // what points into the destination before the destination
+              overlay_forms.clear();
               standard_fonts.clear();
               destination.reset();
               destination_buffer.reset();
@@ -562,17 +564,13 @@ namespace docling
                                            std::int64_t expected_generation,
                                            function_type&& function)
   {
-    std::lock_guard<std::recursive_mutex> lock(parser_mutex);
-
-    return guarded([this, page, expected_generation, &function]() {
+    return stage_edit([&](QPDF& qpdf) {
       check_generation(expected_generation);
-      ensure_destination();
-
-      auto target = page_at(*destination, page);
+      auto target = page_at(qpdf, page);
 
       touch(false);
 
-      return function(*destination, target);
+      return function(qpdf, target);
     });
   }
 
@@ -1182,9 +1180,7 @@ namespace docling
                                            bool crop,
                                            bool expand)
   {
-    std::lock_guard<std::recursive_mutex> lock(parser_mutex);
-
-    guarded([&]() {
+    stage_edit([&](QPDF&) {
       check_generation(expected_generation);
 
       if(not other.is_valid())
@@ -1192,8 +1188,6 @@ namespace docling
           throw pdflib::pdf_edit_error(pdflib::edit_error::INVALID_EDIT,
                                        "the document to overlay from is not open");
         }
-
-      ensure_destination();
 
       std::vector<QPDFPageObjectHelper> pages = destination_pages();
       check_page(page, static_cast<int>(pages.size()));
@@ -1219,11 +1213,8 @@ namespace docling
 
   inline docling_editor::page_handle docling_editor::duplicate_page(int page, std::int64_t expected_generation, int at)
   {
-    std::lock_guard<std::recursive_mutex> lock(parser_mutex);
-
-    return guarded([this, page, expected_generation, at]() -> page_handle {
+    return stage_edit([&](QPDF&) -> page_handle {
       check_generation(expected_generation);
-      ensure_destination();
 
       QPDFPageDocumentHelper helper(*destination);
       std::vector<QPDFPageObjectHelper> pages = helper.getAllPages();
@@ -1276,11 +1267,8 @@ namespace docling
                                          bool clean,
                                          bool detach_references)
   {
-    std::lock_guard<std::recursive_mutex> lock(parser_mutex);
-
-    guarded([this, page, expected_generation, clean, detach_references]() {
+    stage_edit([&](QPDF&) {
       check_generation(expected_generation);
-      ensure_destination();
 
       auto removed_page = page_at(*destination, page);
       auto removed_id = removed_page.getObjectHandle().getObjGen();
@@ -1307,11 +1295,8 @@ namespace docling
 
   inline void docling_editor::move_page(int from, int to, std::int64_t expected_generation)
   {
-    std::lock_guard<std::recursive_mutex> lock(parser_mutex);
-
-    guarded([this, from, to, expected_generation]() {
+    stage_edit([&](QPDF&) {
       check_generation(expected_generation);
-      ensure_destination();
 
       std::vector<QPDFPageObjectHelper> pages = destination_pages();
       int number_of_pages = static_cast<int>(pages.size());
@@ -1420,86 +1405,87 @@ namespace docling
           return {first, current_generation};
         }
 
-      ensure_destination();
-      QPDFPageDocumentHelper helper(*destination);
-      QPDFPageObjectHelper anchor(at_end ? QPDFObjectHandle::newNull()
-                                         : destination->getAllPages().at(first));
+      return stage_edit([&](QPDF& qpdf) -> page_handle {
+        QPDFPageDocumentHelper helper(qpdf);
+        QPDFPageObjectHelper anchor(at_end ? QPDFObjectHandle::newNull()
+                                           : qpdf.getAllPages().at(first));
 
-      // Before the first change: a failure half way must still invalidate
-      // the snapshot and, when inserting, the page handles.
-      touch(not at_end);
+        // Before the first change: a failure half way must still invalidate
+        // the snapshot and, when inserting, the page handles.
+        touch(not at_end);
 
-      // One helper for the whole call, as qpdf's own page assembly does; its
-      // constructor walks every form field of the destination.
-      std::unique_ptr<QPDFAcroFormDocumentHelper> destination_acroform = nullptr;
+        // One helper for the whole call, as qpdf's own page assembly does; its
+        // constructor walks every form field of the destination.
+        std::unique_ptr<QPDFAcroFormDocumentHelper> destination_acroform = nullptr;
 
-      std::map<QPDFObjGen, int> page_map;
+        std::map<QPDFObjGen, int> page_map;
 
-      auto shift_labels = [&]() {
-        if(preserve_page_labels and not at_end)
-          {
-            int inserted = static_cast<int>(destination->getAllPages().size()) - number_of_pages;
-            pdflib::pdf_catalog_ops::splice_page_labels(*destination, first, 0, inserted);
-          }
-      };
-      int position = first;
-      try
-        {
-          for(int index : selection)
+        auto shift_labels = [&]() {
+          if(preserve_page_labels and not at_end)
             {
-              QPDFPageObjectHelper import_page(import_pages.at(index));
-
-              // where this page of the other document ends up here; a page
-              // copied twice is found at its first copy
-              page_map.emplace(import_page.getObjectHandle().getObjGen(), position);
-
-              // qpdf copies a page of another QPDF into this one, and makes a
-              // shallow copy when the same page is added a second time.
-              if(at_end)
-                {
-                  helper.addPage(import_page, false);
-                }
-              else
-                {
-                  helper.addPageAt(import_page, true, anchor);
-                }
-
-              // Widgets were copied with the page, but their fields still belong
-              // to the other document's /AcroForm. Same repair, and same guard,
-              // as pdf_decoder<DOCUMENT>::get_thread_safe_page_buffer.
-              QPDFObjectHandle annots = import_page.getObjectHandle().getKey("/Annots");
-              if(annots.isArray() and annots.getArrayNItems() > 0)
-                {
-                  if(destination_acroform == nullptr)
-                    {
-                      destination_acroform = std::make_unique<QPDFAcroFormDocumentHelper>(*destination);
-                    }
-
-                  destination_acroform->fixCopiedAnnotations(destination->getAllPages().at(position),
-                                                             import_page.getObjectHandle(),
-                                                             import->get_acroform());
-                }
-
-              position += 1;
+              int inserted = static_cast<int>(qpdf.getAllPages().size()) - number_of_pages;
+              pdflib::pdf_catalog_ops::splice_page_labels(qpdf, first, 0, inserted);
             }
-        }
-      catch(...)
-        {
-          shift_labels();
-          throw;
-        }
-      shift_labels();
+        };
+        int position = first;
+        try
+          {
+            for(int index : selection)
+              {
+                QPDFPageObjectHelper import_page(import_pages.at(index));
 
-      int parent = 0;
-      if(outline_item)
-        {
-          parent = pdflib::pdf_outline_ops::add_item(*destination, *outline_item, first, 0);
-        }
-      if(import_outline)
-        {
-          pdflib::pdf_outline_ops::import(*destination, import->get_qpdf(), page_map, parent);
-        }
-      return {first, current_generation};
+                // where this page of the other document ends up here; a page
+                // copied twice is found at its first copy
+                page_map.emplace(import_page.getObjectHandle().getObjGen(), position);
+
+                // qpdf copies a page of another QPDF into this one, and makes a
+                // shallow copy when the same page is added a second time.
+                if(at_end)
+                  {
+                    helper.addPage(import_page, false);
+                  }
+                else
+                  {
+                    helper.addPageAt(import_page, true, anchor);
+                  }
+
+                // Widgets were copied with the page, but their fields still belong
+                // to the other document's /AcroForm. Same repair, and same guard,
+                // as pdf_decoder<DOCUMENT>::get_thread_safe_page_buffer.
+                QPDFObjectHandle annots = import_page.getObjectHandle().getKey("/Annots");
+                if(annots.isArray() and annots.getArrayNItems() > 0)
+                  {
+                    if(destination_acroform == nullptr)
+                      {
+                        destination_acroform = std::make_unique<QPDFAcroFormDocumentHelper>(qpdf);
+                      }
+
+                    destination_acroform->fixCopiedAnnotations(qpdf.getAllPages().at(position),
+                                                               import_page.getObjectHandle(),
+                                                               import->get_acroform());
+                  }
+
+                position += 1;
+              }
+          }
+        catch(...)
+          {
+            shift_labels();
+            throw;
+          }
+        shift_labels();
+
+        int parent = 0;
+        if(outline_item)
+          {
+            parent = pdflib::pdf_outline_ops::add_item(qpdf, *outline_item, first, 0);
+          }
+        if(import_outline)
+          {
+            pdflib::pdf_outline_ops::import(qpdf, import->get_qpdf(), page_map, parent);
+          }
+        return {first, current_generation};
+      });
     });
   }
 

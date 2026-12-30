@@ -3248,7 +3248,7 @@ namespace docling_pdf
 
     int page_count() const;
 
-    // True once the editor works on its own copy (also after a refused first edit, B43).
+    // True once the editor works on its own copy; a refused first edit leaves it false.
     bool is_modified() const;
 
     // Page `page_no` (1-based) decoded now, under the editor's lock; no eager render.

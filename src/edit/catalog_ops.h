@@ -113,6 +113,15 @@ namespace pdflib
   inline void pdf_catalog_ops::set_info(QPDF& qpdf,
                                         const std::map<std::string, std::optional<std::string> >& entries)
   {
+    // every key before the first change: a refused call writes nothing
+    for(const auto& entry : entries)
+      {
+        if(strip_slash(entry.first).empty())
+          {
+            throw pdf_edit_error(edit_error::INVALID_EDIT, "a metadata key must not be empty");
+          }
+      }
+
     QPDFObjectHandle trailer = qpdf.getTrailer();
 
     QPDFObjectHandle info = trailer.getKey("/Info");
@@ -124,13 +133,7 @@ namespace pdflib
 
     for(const auto& entry : entries)
       {
-        std::string name = strip_slash(entry.first);
-        if(name.empty())
-          {
-            throw pdf_edit_error(edit_error::INVALID_EDIT, "a metadata key must not be empty");
-          }
-
-        std::string key = "/" + name;
+        std::string key = "/" + strip_slash(entry.first);
         if(entry.second.has_value())
           {
             info.replaceKey(key, QPDFObjectHandle::newUnicodeString(entry.second.value()));

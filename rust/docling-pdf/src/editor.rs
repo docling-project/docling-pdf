@@ -619,7 +619,7 @@ impl PdfEditor {
         Ok(n)
     }
 
-    /// True once the editor works on its own copy (also after a refused first edit, B43).
+    /// True once the editor works on its own copy; a refused first edit leaves it false.
     pub fn is_modified(&self) -> bool {
         let mut modified = false;
         // SAFETY: a live editor and an out-variable; it cannot fail on them.
