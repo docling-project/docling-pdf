@@ -115,18 +115,23 @@ namespace pdflib
     // the selected stream.
     void decode_annot_appearance(QPDFObjectHandle annot,
                                  const std::array<double, 4>& bbox,
-                                 bool is_widget);
+                                 bool is_widget,
+                                 bool is_signature = false);
 
     // Whether an annotation without special handling is drawn on the page:
     // it needs a rectangle and a normal appearance, must not be hidden, and
     // must not be one of the subtypes a viewer never paints in place.
     static bool annot_is_rendered(QPDFObjectHandle annot, const std::string& subtype);
 
+    // The images among the entries of an /XObject resource dictionary.
+    static QPDFObjectHandle images_of(QPDFObjectHandle xobjects);
+
     // Parse the /AP/N appearance stream, extract cells in AP-local coords,
     // shift by bbox origin to page coords, and append to page_cells.
     void decode_ap_stream(QPDFObjectHandle ap_stream,
                           const std::array<double, 4>& bbox,
-                          bool is_widget);
+                          bool is_widget,
+                          bool is_signature);
 
     // The matrix that carries an appearance stream from its own space onto
     // the page: its /Matrix, followed by the fit of the transformed /BBox
@@ -1021,6 +1026,11 @@ namespace pdflib
           }
       }
 
+    // /Rect may store its corners in any order (L211, L212); the overlay, the appearance and the frame check
+    // below all need the ordered box
+    if(bbox[0] > bbox[2]) { std::swap(bbox[0], bbox[2]); }
+    if(bbox[1] > bbox[3]) { std::swap(bbox[1], bbox[3]); }
+
     QPDFFormFieldObjectHelper field(annot);
     std::string field_type = field.getFieldType();
     std::string field_name = field.getFullyQualifiedName();
@@ -1050,11 +1060,10 @@ namespace pdflib
     {
       widget.name = name;
 
-      // the reported box is ordered whatever corner order /Rect stores (L211, L212); `bbox` stays raw
-      widget.x0 = std::min(bbox[0], bbox[2]);
-      widget.y0 = std::min(bbox[1], bbox[3]);
-      widget.x1 = std::max(bbox[0], bbox[2]);
-      widget.y1 = std::max(bbox[1], bbox[3]);
+      widget.x0 = bbox[0];
+      widget.y0 = bbox[1];
+      widget.x1 = bbox[2];
+      widget.y1 = bbox[3];
 
       widget.text             = text;
       widget.description      = description;
@@ -1082,7 +1091,7 @@ namespace pdflib
       }
     }
 
-    decode_annot_appearance(annot, bbox, true);
+    decode_annot_appearance(annot, bbox, true, name==SIGNATURE);
   }
 
   bool pdf_decoder<PAGE>::annot_is_rendered(QPDFObjectHandle annot,
@@ -1115,7 +1124,8 @@ namespace pdflib
 
   void pdf_decoder<PAGE>::decode_annot_appearance(QPDFObjectHandle annot,
                                                   const std::array<double, 4>& bbox,
-                                                  bool is_widget)
+                                                  bool is_widget,
+                                                  bool is_signature)
   {
     if(not annot.hasKey("/AP")) { return; }
 
@@ -1125,7 +1135,7 @@ namespace pdflib
     auto normal = ap.getKey("/N");
     if(normal.isStream())
       {
-        decode_ap_stream(normal, bbox, is_widget);
+        decode_ap_stream(normal, bbox, is_widget, is_signature);
         return;
       }
 
@@ -1137,7 +1147,7 @@ namespace pdflib
         auto [has_state, state] = to_string(annot, "/AS");
         if(has_state and normal.hasKey(state) and normal.getKey(state).isStream())
           {
-            decode_ap_stream(normal.getKey(state), bbox, is_widget);
+            decode_ap_stream(normal.getKey(state), bbox, is_widget, is_signature);
           }
       }
   }
@@ -1229,9 +1239,26 @@ namespace pdflib
             (matrix[5] - y0) * sy + ry0};
   }
 
+  QPDFObjectHandle pdf_decoder<PAGE>::images_of(QPDFObjectHandle xobjects)
+  {
+    QPDFObjectHandle images = QPDFObjectHandle::newDictionary();
+    if(not xobjects.isDictionary()) { return images; }
+
+    for(const std::string& key : xobjects.getKeys())
+      {
+        QPDFObjectHandle xobject = xobjects.getKey(key);
+        if(xobject.isStream() and xobject.getDict().getKey("/Subtype").isNameAndEquals("/Image"))
+          {
+            images.replaceKey(key, xobject);
+          }
+      }
+    return images;
+  }
+
   void pdf_decoder<PAGE>::decode_ap_stream(QPDFObjectHandle ap_stream,
                                            const std::array<double, 4>& bbox,
-                                           bool is_widget)
+                                           bool is_widget,
+                                           bool is_signature)
   {
     LOG_S(INFO) << __FUNCTION__;
 
@@ -1279,12 +1306,22 @@ namespace pdflib
             auto ap_grph_dict = ap_resources.getKey("/ExtGState");
             ap_grphs->set(ap_grph_dict, timings);
           }
-        // Local artwork from markup and media appearances is page paint.
-        // Widgets retain their field-specific appearance handling.
-        if(not is_widget and ap_resources.isDictionary() and ap_resources.hasKey("/XObject"))
+        if(ap_resources.isDictionary() and ap_resources.hasKey("/XObject"))
           {
-            ap_xobjects = std::make_shared<pdf_resource<PAGE_XOBJECTS>>(page_xobjects);
             auto ap_xobject_dict = ap_resources.getKey("/XObject");
+            if(is_widget)
+              {
+                // The page's table is not a fallback: a name that is not found
+                // here would draw an unrelated object of the page.
+                ap_xobjects = std::make_shared<pdf_resource<PAGE_XOBJECTS>>();
+                // The forms of a signature are its layers, whose text ("Digitally
+                // signed by ...") is not page text.
+                if(is_signature) { ap_xobject_dict = images_of(ap_xobject_dict); }
+              }
+            else
+              {
+                ap_xobjects = std::make_shared<pdf_resource<PAGE_XOBJECTS>>(page_xobjects);
+              }
             ap_xobjects->set(ap_xobject_dict, timings,
                              page_config.keep_bitmaps and page_config.extract_bitmap_pixels);
           }
@@ -1292,25 +1329,25 @@ namespace pdflib
           {
             auto ap_shading_dict = ap_resources.getKey("/Shading");
             ap_shadings->set(ap_shading_dict);
-
-            if(ap_resources.hasKey("/Pattern"))
-              {
-                auto ap_pattern_dict = ap_resources.getKey("/Pattern");
-                ap_patterns->set(ap_pattern_dict);
-              }
+          }
+        if(ap_resources.isDictionary() and ap_resources.hasKey("/Pattern"))
+          {
+            auto ap_pattern_dict = ap_resources.getKey("/Pattern");
+            ap_patterns->set(ap_pattern_dict);
           }
       }
 
-    // Temporary containers — the cells and shapes are merged into the page
-    // containers below; the rest is discarded after this call.
-    page_item<PAGE_DIMENSION> ap_dimension;
+    // Temporary containers — the cells, the shapes, the instructions and the
+    // images of a widget are merged into the page containers below.
     page_item<PAGE_CELLS>     ap_cells;
     page_item<PAGE_SHAPES>    ap_shapes;
     page_item<PAGE_IMAGES>    ap_images;
     pdf_render_instructions   ap_instructions;
 
+    // The appearance is decoded in page space, so the page is also the size
+    // that its tiling patterns are measured against.
     pdf_decoder<STREAM> stream_decoder(page_config,
-                                       ap_dimension,
+                                       page_dimension,
                                        ap_cells,
                                        ap_shapes,
                                        ap_images,
@@ -1410,44 +1447,37 @@ namespace pdflib
               std::abs(y1 - bbox[3]) <= tol);
     };
 
+    // The normal appearance is already in page space. Keep its paint order.
+    struct appearance_instruction_sink
+    {
+      pdf_render_instructions& destination;
+      const std::function<bool(const shape_instruction&)> is_frame;
+
+      void render_shape(shape_instruction& shape)
+      { if(not is_frame(shape)) { destination.add_shape_instruction(std::move(shape)); } }
+
+      void render_shading(shading_instruction& shading)
+      { destination.add_shading_instruction(std::move(shading)); }
+
+      void render_text(text_instruction& text)
+      { destination.add_text_instruction(std::move(text)); }
+
+      void render_bitmap(bitmap_instruction& bitmap)
+      { destination.add_bitmap_instruction(std::move(bitmap)); }
+
+      void render_widget(text_widget_instruction& widget)
+      { destination.add_widget_instruction(std::move(widget)); }
+    };
+
+    appearance_instruction_sink sink{instructions, traces_the_widget_rect};
+    ap_instructions.iterate_over_content(sink);
+
     if(is_widget)
       {
-        // Widgets keep their field rendering order and omit the frame.
-        for(const auto& shape : ap_instructions.get_shape_instructions())
+        for(auto& image : ap_images)
           {
-            if(not traces_the_widget_rect(shape))
-              { instructions.add_shape_instruction(shape); }
+            page_images.push_back(image);
           }
-        for(const auto& shading : ap_instructions.get_shading_instructions())
-          { instructions.add_shading_instruction(shading); }
-        for(const auto& text : ap_instructions.get_text_instructions())
-          { instructions.add_text_instruction(text); }
-      }
-    else
-      {
-        // The normal appearance is already in page space. Keep its paint order.
-        struct appearance_instruction_sink
-        {
-          pdf_render_instructions& destination;
-
-          void render_shape(shape_instruction& shape)
-          { destination.add_shape_instruction(std::move(shape)); }
-
-          void render_shading(shading_instruction& shading)
-          { destination.add_shading_instruction(std::move(shading)); }
-
-          void render_text(text_instruction& text)
-          { destination.add_text_instruction(std::move(text)); }
-
-          void render_bitmap(bitmap_instruction& bitmap)
-          { destination.add_bitmap_instruction(std::move(bitmap)); }
-
-          void render_widget(text_widget_instruction& widget)
-          { destination.add_widget_instruction(std::move(widget)); }
-        };
-
-        appearance_instruction_sink sink{instructions};
-        ap_instructions.iterate_over_content(sink);
       }
 
     for(auto& cell : ap_cells)
