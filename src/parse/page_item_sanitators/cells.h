@@ -562,13 +562,30 @@ namespace pdflib
                                       const page_item<PAGE_CELL>& rhs);
 
     /**
+     * @brief Tests whether two characters stand on one baseline.
+     *
+     * The box of a Type 3 glyph is its ink, so a raised glyph and a low one
+     * (`6º,` or `*.`) have boxes that do not overlap although they are painted
+     * next to each other. Their text origins still agree.
+     *
+     * @param lhs Previous visible character, which defines the writing frame.
+     * @param rhs Candidate following character.
+     * @return True when both have a text placement and the baselines agree
+     * within a tenth of the smaller nominal text height.
+     * @par Complexity O(1).
+     */
+    static bool share_baseline(const page_item<PAGE_CELL>& lhs,
+                               const page_item<PAGE_CELL>& rhs);
+
+    /**
      * @brief Decides whether two visible cells continue the same text line.
      *
      * Requires nearly parallel writing axes, a cursor-placement gap between
      * one backward and four forward neighboring character advances, and
-     * positive facing-edge overlap. The overlap requirement is relaxed only
-     * when placement-aware cursors touch or rewind, which is how vertically
-     * offset scripts, fraction parts, and stacked delimiters are positioned.
+     * positive facing-edge overlap. The overlap is not required on a shared
+     * baseline, nor when placement-aware cursors touch or rewind, which is how
+     * vertically offset scripts, fraction parts, and stacked delimiters are
+     * positioned.
      * The gap bounds still separate source-order column resets and forward
      * layout jumps. Word boundaries are inferred later.
      *
@@ -1409,6 +1426,24 @@ namespace pdflib
     return std::min(lhs_max, rhs_max) - std::max(lhs_min, rhs_min);
   }
 
+  inline bool page_item_sanitator<PAGE_CELLS>::share_baseline(
+      const page_item<PAGE_CELL>& lhs,
+      const page_item<PAGE_CELL>& rhs)
+  {
+    if(not lhs.has_text_placement or not rhs.has_text_placement)
+      {
+        return false;
+      }
+
+    const double nx = -lhs.writing_axis_y;
+    const double ny = lhs.writing_axis_x;
+    const double baseline_offset = std::abs(
+      (rhs.text_origin_x - lhs.text_origin_x) * nx +
+      (rhs.text_origin_y - lhs.text_origin_y) * ny);
+    return baseline_offset <=
+      0.1 * std::min(lhs.nominal_text_height, rhs.nominal_text_height);
+  }
+
   inline bool page_item_sanitator<PAGE_CELLS>::continues_line(
       const page_item<PAGE_CELL>& lhs,
       const page_item<PAGE_CELL>& rhs)
@@ -1446,6 +1481,7 @@ namespace pdflib
                                          cell_advance_length(rhs));
     const double gap = forward_gap(lhs, rhs);
     if(facing_edge_overlap(lhs, rhs) <= 1.e-6 and
+       not share_baseline(lhs, rhs) and
        not is_local_positioned_attachment(lhs, rhs))
       {
         return false;

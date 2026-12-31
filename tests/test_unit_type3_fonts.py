@@ -302,3 +302,60 @@ def test_type3_clip_path_is_not_painted():
     image = region_image(render_page(_type3_pdf(charproc)), GLYPH_BOX)
 
     assert coverage_ratio(image) == pytest.approx(0.25, abs=0.02)
+
+
+def _raised_and_low_glyph_pdf(content: str) -> bytes:
+    """Type3 `o` is ink in the upper half of the em only, `,` below the lower quarter."""
+    return build_pdf(
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+            "/Resources << /Font << /T3 5 0 R >> >> /Contents 4 0 R >>",
+            content_stream(content),
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 -200 500 800] "
+            "/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs 6 0 R "
+            "/Encoding << /Type /Encoding /Differences [44 /comma 111 /o] >> "
+            f"/FirstChar 44 /LastChar 111 /Widths [{' '.join(['500'] * 68)}] >>",
+            "<< /o 7 0 R /comma 8 0 R >>",
+            stream_object("", b"500 0 50 400 450 750 d1\n50 400 400 350 re f\n"),
+            stream_object("", b"500 0 200 -100 300 120 d1\n200 -100 100 220 re f\n"),
+        ]
+    )
+
+
+def _lines_and_words(content: str) -> tuple[list[str], list[str]]:
+    page = parse_page(_raised_and_low_glyph_pdf(content))
+    return (
+        [cell.text for cell in page.cells(dp.CellKind.line_cells)],
+        [cell.text for cell in page.cells(dp.CellKind.word_cells)],
+    )
+
+
+@pytest.mark.parametrize(
+    "matrix",
+    ["1 0 0 1 50 100", "0 1 -1 0 100 50", "0.7071 0.7071 -0.7071 0.7071 80 50"],
+    ids=["horizontal", "vertical", "45 degrees"],
+)
+@pytest.mark.parametrize("text", ["o,", ",o", "oo,,o"])
+def test_glyphs_on_one_baseline_share_a_line_without_overlapping_ink(matrix, text):
+    """The box of a Type3 glyph is its ink: `º` ends above the top of a comma."""
+    lines, words = _lines_and_words(f"BT /T3 20 Tf {matrix} Tm ({text}) Tj ET")
+
+    assert lines == [text]
+    assert words == [text]
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("(o) Tj 10 -8 Td (,) Tj", ["o", ","]),
+        ("(o) Tj 60 0 Td (,) Tj", ["o", ","]),
+        ("(oo,) Tj 0 -24 Td (o,o) Tj", ["oo,", "o,o"]),
+    ],
+    ids=["lower baseline", "far along the baseline", "next line"],
+)
+def test_glyphs_without_overlapping_ink_stay_apart(content, expected):
+    lines, _ = _lines_and_words(f"BT /T3 20 Tf 50 100 Td {content} ET")
+
+    assert lines == expected
