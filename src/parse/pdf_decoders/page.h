@@ -213,6 +213,7 @@ namespace pdflib
     int page_frame_angle = 0;
     std::pair<double, double> page_frame_delta = {0.0, 0.0};
     std::pair<double, double> page_frame_origin = {0.0, 0.0};
+    std::array<double, 4> page_frame_boundary = {0.0, 0.0, 0.0, 0.0};
 
     pdf_timings timings;
   };
@@ -383,6 +384,7 @@ namespace pdflib
         ? page_dimension.get_media_bbox()
         : page_dimension.get_crop_bbox();
       page_frame_origin = {boundary[0], boundary[1]};
+      page_frame_boundary = boundary;
 
       timings.add_timing(pdf_timings::KEY_SANITIZE_ORIENTATION, local.get_time());
     }
@@ -1642,6 +1644,7 @@ namespace pdflib
     page->page_frame_angle = page_frame_angle;
     page->page_frame_delta = page_frame_delta;
     page->page_frame_origin = page_frame_origin;
+    page->page_frame_boundary = page_frame_boundary;
 
     // each annotation's page-frame rect: both raw corners mapped, then ordered (as dpdf_page_from_user_space)
     for(auto& a : page->page_annotations)

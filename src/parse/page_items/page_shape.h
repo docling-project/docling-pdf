@@ -145,16 +145,15 @@ namespace pdflib
 
   nlohmann::json page_item<PAGE_SHAPE>::get()
   {
-    for(size_t l=0; l<this->size(); l++)
-      {
-	x[l] = utils::values::round(x[l]);
-	y[l] = utils::values::round(y[l]);
-      }
+    // round copies: reading a shape must not change it
+    std::vector<double> x_rounded(x), y_rounded(y);
+    for(auto& value:x_rounded) { value = utils::values::round(value); }
+    for(auto& value:y_rounded) { value = utils::values::round(value); }
 
     nlohmann::json result;
     {
-      result["x"] = x;
-      result["y"] = y;
+      result["x"] = x_rounded;
+      result["y"] = y_rounded;
       result["i"] = i;
 
       result["has-graphics-state"] = has_graphics_state;

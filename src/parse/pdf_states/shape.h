@@ -1143,15 +1143,8 @@ namespace pdflib
                                      double x3, double y3,
                                      int N)
   {
-    for(int l=1; l<N; l++)
-      {
-        double t = l/double(N-1);
-
-        double x = (1.-t)*(1.-t)*(1.-t)*x0 + 3.*t*(1.-t)*(1.-t)*x1 + 3.*t*t*(1.-t)*x2 + t*t*t*x3;
-        double y = (1.-t)*(1.-t)*(1.-t)*y0 + 3.*t*(1.-t)*(1.-t)*y1 + 3.*t*t*(1.-t)*y2 + t*t*t*y3;
-
-        shape.append(x, y);
-      }
+    utils::values::sample_cubic(x0, y0, x1, y1, x2, y2, x3, y3, N,
+                                [&](double x, double y) { shape.append(x, y); });
   }
 
 }

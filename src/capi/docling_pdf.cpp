@@ -772,7 +772,6 @@ namespace
 
   // x0 ... y1 of SHAPES are the computed bounds (dpdf_table::bounds), not in this list.
   const field_def shape_fields[] = {
-    // the raw members: page_item<PAGE_SHAPE>::get() rounds them in place (B7)
     {"x", DPDF_DTYPE_SPAN_F64, nullptr, [](const void* p) { return span_of(item<shape_type>(p).get_x()); }},
     {"y", DPDF_DTYPE_SPAN_F64, nullptr, [](const void* p) { return span_of(item<shape_type>(p).get_y()); }},
     {"has_graphics_state", DPDF_DTYPE_U8,

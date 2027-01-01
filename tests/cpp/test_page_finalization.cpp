@@ -273,6 +273,18 @@ namespace
     return result.dump();
   }
 
+  // The stored coordinates of the shapes, which the C ABI reads.
+  std::vector<double> shape_coordinates(pdflib::pdf_decoder<pdflib::PAGE>& page)
+  {
+    std::vector<double> result;
+    for(const auto& shape : page.get_page_shapes())
+      {
+        result.insert(result.end(), shape.get_x().begin(), shape.get_x().end());
+        result.insert(result.end(), shape.get_y().begin(), shape.get_y().end());
+      }
+    return result;
+  }
+
   // Everything alive: the decoder and the document outlive the reads.
   reference take_reference(const std::filesystem::path& path)
   {
@@ -284,7 +296,9 @@ namespace
     decoder->decode_page(config);
     decoder->create_word_cells(config);
     decoder->create_line_cells(config);
+    const auto coordinates = shape_coordinates(*decoder);
     const std::string before = tables(*decoder);
+    require(shape_coordinates(*decoder) == coordinates, path.string() + ": get() changed the shapes");
     auto page = decoder->finalize();
     require(tables(*page) == before, path.string() + ": finalize() did not move every table");
     // the first reads warm process-wide font state, whose one-time warnings are not the page's

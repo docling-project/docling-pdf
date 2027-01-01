@@ -13,6 +13,42 @@ namespace utils
       return static_cast<double>(t)/1000.0;
     }
 
+    // True when a polyline lies entirely outside `bbox`. The bounds are
+    // inclusive, so a zero-width rule on the edge of the page is inside. The
+    // margin keeps it there when /Rotate moves it by a rounding error.
+    bool polyline_outside(const std::vector<double>& x,
+                          const std::vector<double>& y,
+                          const std::array<double, 4>& bbox)
+    {
+      constexpr double margin = 1e-6;
+
+      const auto [x_min, x_max] = std::minmax_element(x.begin(), x.end());
+      const auto [y_min, y_max] = std::minmax_element(y.begin(), y.end());
+
+      return *x_max < bbox[0] - margin or bbox[2] + margin < *x_min or
+             *y_max < bbox[1] - margin or bbox[3] + margin < *y_min;
+    }
+
+    // The points at t = 1/(N-1) ... 1 of a cubic Bezier curve: the start point
+    // is left out, because the path already holds it.
+    template<typename sink_type>
+    void sample_cubic(double x0, double y0,
+                      double x1, double y1,
+                      double x2, double y2,
+                      double x3, double y3,
+                      int N, sink_type&& sink)
+    {
+      for(int l=1; l<N; l++)
+        {
+          double t = l/double(N-1);
+
+          double x = (1.-t)*(1.-t)*(1.-t)*x0 + 3.*t*(1.-t)*(1.-t)*x1 + 3.*t*t*(1.-t)*x2 + t*t*t*x3;
+          double y = (1.-t)*(1.-t)*(1.-t)*y0 + 3.*t*(1.-t)*(1.-t)*y1 + 3.*t*t*(1.-t)*y2 + t*t*t*y3;
+
+          sink(x, y);
+        }
+    }
+
     // intersection / area of _1
     double compute_overlap(double x0_1, double y0_1, double x1_1, double y1_1,
 			   double x0_2, double y0_2, double x1_2, double y1_2)

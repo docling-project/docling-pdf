@@ -3,6 +3,9 @@
 #ifndef PDF_PAGE_STORAGE_H
 #define PDF_PAGE_STORAGE_H
 
+#include <algorithm>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -70,10 +73,13 @@ namespace pdflib
                          bool chars = false,
                          bool shapes = true,
                          bool bitmaps = true);
-    std::vector<std::array<double, 4>> get_shape_lines(bool horizontal = true,
-                                                       bool vertical = true,
-                                                       double tolerance = 1e-3);
-    std::vector<std::array<double, 4>>
+
+    // Computed on the first call with the given arguments and kept with the
+    // page, which does not change any more. Safe to call from several threads.
+    const std::vector<std::array<double, 4>>& get_shape_lines(bool horizontal = true,
+                                                              bool vertical = true,
+                                                              double tolerance = 1e-3);
+    const std::vector<std::array<double, 4>>&
     get_connected_shape_bounding_boxes(double tolerance = 0.0);
 
     pdf_timings& get_timings() { return timings; }
@@ -96,6 +102,18 @@ namespace pdflib
     // Map a bbox from the raw content-stream space of the render instructions
     // onto the frame of the sanitized page items (see page_frame_* below).
     std::array<double, 4> to_page_frame(std::array<double, 4> bbox) const;
+
+    // The queries skip the subpaths that the shapes table drops: the ones
+    // entirely outside the page boundary.
+    bool is_off_page(const shape_subpath& subpath) const;
+    bool shape_visible_bbox(const shape_instruction& instr,
+                            std::array<double, 4>& bbox) const;
+
+    // The box of every visible shape, in the page frame.
+    const std::vector<std::array<double, 4>>& get_visible_shape_boxes();
+    std::vector<std::array<double, 4>> find_shape_lines(bool horizontal,
+                                                        bool vertical,
+                                                        double tol) const;
 
     int page_number = 0;
 
@@ -128,6 +146,16 @@ namespace pdflib
     int page_frame_angle = 0;
     std::pair<double, double> page_frame_delta = {0.0, 0.0};
     std::pair<double, double> page_frame_origin = {0.0, 0.0};
+    // the page boundary after /Rotate; page_frame_origin is its corner
+    std::array<double, 4> page_frame_boundary = {0.0, 0.0, 0.0, 0.0};
+
+    // The results of the shape queries. References into a std::map stay valid
+    // when other entries are added.
+    std::once_flag visible_shape_boxes_once;
+    std::vector<std::array<double, 4>> visible_shape_boxes;
+    std::mutex shape_queries_mutex;
+    std::map<std::tuple<bool, bool, double>, std::vector<std::array<double, 4>>> shape_lines;
+    std::map<double, std::vector<std::array<double, 4>>> connected_shape_boxes;
 
     pdf_timings timings;
   };
@@ -218,51 +246,6 @@ namespace pdflib
              a[1] <= b[3] + tolerance and a[3] + tolerance >= b[1];
     }
 
-    inline bool shape_visible_bbox(const shape_instruction& instr,
-                                   std::array<double, 4>& bbox)
-    {
-      if(not shape_instruction_visible(instr)) { return false; }
-
-      bool have_point = false;
-      auto include_point = [&](double x, double y) {
-        if(not have_point)
-          {
-            bbox = {x, y, x, y};
-            have_point = true;
-            return;
-          }
-        bbox[0] = std::min(bbox[0], x);
-        bbox[1] = std::min(bbox[1], y);
-        bbox[2] = std::max(bbox[2], x);
-        bbox[3] = std::max(bbox[3], y);
-      };
-
-      for(const auto& subpath : instr.get_subpaths())
-        {
-          include_point(subpath.get_x0(), subpath.get_y0());
-          const auto& xs = subpath.get_px();
-          const auto& ys = subpath.get_py();
-          for(size_t i = 0; i < std::min(xs.size(), ys.size()); ++i)
-            {
-              include_point(xs[i], ys[i]);
-            }
-        }
-
-      if(not have_point) { return false; }
-
-      const double stroke_pad = shape_instruction_strokes_visible(instr)
-        ? std::max(0.0, instr.get_line_width()) * 0.5
-        : 0.0;
-      bbox[0] -= stroke_pad;
-      bbox[1] -= stroke_pad;
-      bbox[2] += stroke_pad;
-      bbox[3] += stroke_pad;
-
-      bool visible = true;
-      bbox = clipped_bbox(bbox, instr.get_clip_state(), visible);
-      return visible;
-    }
-
     inline bool clip_axis_aligned_segment(double x0,
                                           double y0,
                                           double x1,
@@ -329,6 +312,126 @@ namespace pdflib
 
       return applied_clip;
     }
+
+    // Merges boxes into the bounds of the groups that touch within a tolerance.
+    // A group starts at the first box that is left and takes every box that
+    // touches its bounds, until none does. The boxes sit in a binary tree with
+    // the bounds of every node, so only the neighbourhood of a group is visited.
+    class bbox_merger
+    {
+    public:
+
+      bbox_merger(const std::vector<std::array<double, 4>>& boxes_, double tol_):
+        boxes(boxes_),
+        tol(tol_),
+        merged(boxes_.size(), false)
+      {
+        for(size_t i = 0; i < boxes.size(); ++i)
+          {
+            // a box with a NaN touches nothing, and cannot be sorted
+            const auto& b = boxes[i];
+            if(b[0] <= b[2] and b[1] <= b[3]) { order.push_back(i); }
+          }
+
+        if(not order.empty())
+          {
+            nodes.reserve(2 * (order.size() / leaf_size + 1));
+            build(0, order.size());
+          }
+      }
+
+      std::vector<std::array<double, 4>> merge()
+      {
+        std::vector<std::array<double, 4>> result;
+        for(size_t i = 0; i < boxes.size(); ++i)
+          {
+            if(merged[i]) { continue; }
+
+            // the tree hands box i back on the first pass, which changes nothing
+            std::array<double, 4> group = boxes[i];
+            while(not nodes.empty() and absorb(0, group)) {}
+            result.push_back(group);
+          }
+        return result;
+      }
+
+    private:
+
+      static constexpr size_t leaf_size = 8;
+
+      struct node
+      {
+        std::array<double, 4> bbox;
+        size_t begin, end; // range of `order`
+        size_t left, right; // children, 0 for a leaf
+        size_t remaining;   // boxes that no group has taken yet
+      };
+
+      static void extend(std::array<double, 4>& a, const std::array<double, 4>& b)
+      {
+        a = {std::min(a[0], b[0]), std::min(a[1], b[1]),
+             std::max(a[2], b[2]), std::max(a[3], b[3])};
+      }
+
+      size_t build(size_t begin, size_t end)
+      {
+        const size_t index = nodes.size();
+        std::array<double, 4> bbox = boxes[order[begin]];
+        for(size_t k = begin + 1; k < end; ++k) { extend(bbox, boxes[order[k]]); }
+        nodes.push_back({bbox, begin, end, 0, 0, end - begin});
+
+        if(end - begin > leaf_size)
+          {
+            // halve the wider side
+            const size_t axis = (bbox[2] - bbox[0] >= bbox[3] - bbox[1]) ? 0 : 1;
+            const size_t middle = begin + (end - begin) / 2;
+            std::nth_element(order.begin() + begin, order.begin() + middle, order.begin() + end,
+                             [&](size_t a, size_t b) { return boxes[a][axis] < boxes[b][axis]; });
+
+            const size_t left = build(begin, middle);
+            const size_t right = build(middle, end);
+            nodes[index].left = left;
+            nodes[index].right = right;
+          }
+
+        return index;
+      }
+
+      // Moves the boxes that touch `group` into it. False when there are none.
+      bool absorb(size_t index, std::array<double, 4>& group)
+      {
+        node& n = nodes[index];
+        if(n.remaining == 0 or not bbox_overlaps_with_tolerance(group, n.bbox, tol)) { return false; }
+
+        const size_t before = n.remaining;
+        if(n.left != 0)
+          {
+            absorb(n.left, group);
+            absorb(n.right, group);
+            n.remaining = nodes[n.left].remaining + nodes[n.right].remaining;
+          }
+        else
+          {
+            for(size_t k = n.begin; k < n.end; ++k)
+              {
+                const size_t i = order[k];
+                if(merged[i] or not bbox_overlaps_with_tolerance(group, boxes[i], tol)) { continue; }
+
+                extend(group, boxes[i]);
+                merged[i] = true;
+                n.remaining -= 1;
+              }
+          }
+        return n.remaining != before;
+      }
+
+      const std::vector<std::array<double, 4>>& boxes;
+      const double tol;
+
+      std::vector<size_t> order;
+      std::vector<node> nodes;
+      std::vector<bool> merged;
+    };
   }
 
   bool page_storage::intersects_with(std::array<double, 4> bbox,
@@ -359,54 +462,9 @@ namespace pdflib
 
     if(shapes)
       {
-        for(const auto& instr : instructions.get_shape_instructions())
+        for(const auto& shape_bbox : get_visible_shape_boxes())
           {
-            if(not shape_instruction_visible(instr)) { continue; }
-
-            bool have_point = false;
-            std::array<double, 4> shape_bbox = {0.0, 0.0, 0.0, 0.0};
-            auto include_point = [&](double x, double y) {
-              if(not have_point)
-                {
-                  shape_bbox = {x, y, x, y};
-                  have_point = true;
-                  return;
-                }
-              shape_bbox[0] = std::min(shape_bbox[0], x);
-              shape_bbox[1] = std::min(shape_bbox[1], y);
-              shape_bbox[2] = std::max(shape_bbox[2], x);
-              shape_bbox[3] = std::max(shape_bbox[3], y);
-            };
-
-            for(const auto& subpath : instr.get_subpaths())
-              {
-                include_point(subpath.get_x0(), subpath.get_y0());
-                const auto& xs = subpath.get_px();
-                const auto& ys = subpath.get_py();
-                for(size_t i = 0; i < std::min(xs.size(), ys.size()); ++i)
-                  {
-                    include_point(xs[i], ys[i]);
-                  }
-              }
-
-            if(not have_point) { continue; }
-            const double stroke_pad = shape_instruction_strokes_visible(instr)
-              ? std::max(0.0, instr.get_line_width()) * 0.5
-              : 0.0;
-            shape_bbox[0] -= stroke_pad;
-            shape_bbox[1] -= stroke_pad;
-            shape_bbox[2] += stroke_pad;
-            shape_bbox[3] += stroke_pad;
-
-            bool shape_visible = true;
-            const std::array<double, 4> visible_shape_bbox =
-              clipped_bbox(shape_bbox, instr.get_clip_state(), shape_visible);
-
-            if(shape_visible and
-               bbox_intersects(bbox, to_page_frame(visible_shape_bbox)))
-              {
-                return true;
-              }
+            if(bbox_intersects(bbox, shape_bbox)) { return true; }
           }
       }
 
@@ -427,15 +485,130 @@ namespace pdflib
     return false;
   }
 
-  std::vector<std::array<double, 4>>
+  bool page_storage::is_off_page(const shape_subpath& subpath) const
+  {
+    // the polyline of the shapes table, curves sampled the same way
+    std::vector<double> x = {subpath.get_x0()};
+    std::vector<double> y = {subpath.get_y0()};
+
+    const auto& xs = subpath.get_px();
+    const auto& ys = subpath.get_py();
+    size_t i = 0;
+    for(const auto op : subpath.get_ops())
+      {
+        const size_t n = op == SEGMENT_CUBIC_TO ? 3 : 1;
+        if(i + n > std::min(xs.size(), ys.size())) { break; }
+
+        if(op == SEGMENT_CUBIC_TO)
+          {
+            utils::values::sample_cubic(x.back(), y.back(),
+                                        xs[i], ys[i], xs[i+1], ys[i+1], xs[i+2], ys[i+2],
+                                        8, [&](double x_, double y_) { x.push_back(x_); y.push_back(y_); });
+          }
+        else
+          {
+            x.push_back(xs[i]);
+            y.push_back(ys[i]);
+          }
+        i += n;
+      }
+
+    if(page_frame_angle != 0)
+      {
+        for(size_t l = 0; l < x.size(); ++l)
+          {
+            utils::values::rotate_inplace(page_frame_angle, x[l], y[l]);
+            utils::values::translate_inplace(page_frame_delta, x[l], y[l]);
+          }
+      }
+
+    return utils::values::polyline_outside(x, y, page_frame_boundary);
+  }
+
+  bool page_storage::shape_visible_bbox(const shape_instruction& instr,
+                                        std::array<double, 4>& bbox) const
+  {
+    if(not shape_instruction_visible(instr)) { return false; }
+
+    bool have_point = false;
+    auto include_point = [&](double x, double y) {
+      if(not have_point)
+        {
+          bbox = {x, y, x, y};
+          have_point = true;
+          return;
+        }
+      bbox[0] = std::min(bbox[0], x);
+      bbox[1] = std::min(bbox[1], y);
+      bbox[2] = std::max(bbox[2], x);
+      bbox[3] = std::max(bbox[3], y);
+    };
+
+    for(const auto& subpath : instr.get_subpaths())
+      {
+        if(is_off_page(subpath)) { continue; }
+
+        include_point(subpath.get_x0(), subpath.get_y0());
+        const auto& xs = subpath.get_px();
+        const auto& ys = subpath.get_py();
+        for(size_t i = 0; i < std::min(xs.size(), ys.size()); ++i)
+          {
+            include_point(xs[i], ys[i]);
+          }
+      }
+
+    if(not have_point) { return false; }
+
+    const double stroke_pad = shape_instruction_strokes_visible(instr)
+      ? std::max(0.0, instr.get_line_width()) * 0.5
+      : 0.0;
+    bbox[0] -= stroke_pad;
+    bbox[1] -= stroke_pad;
+    bbox[2] += stroke_pad;
+    bbox[3] += stroke_pad;
+
+    bool visible = true;
+    bbox = clipped_bbox(bbox, instr.get_clip_state(), visible);
+    return visible;
+  }
+
+  const std::vector<std::array<double, 4>>& page_storage::get_visible_shape_boxes()
+  {
+    std::call_once(visible_shape_boxes_once, [this] {
+      for(const auto& instr : instructions.get_shape_instructions())
+        {
+          std::array<double, 4> bbox = {0.0, 0.0, 0.0, 0.0};
+          if(shape_visible_bbox(instr, bbox)) { visible_shape_boxes.push_back(to_page_frame(bbox)); }
+        }
+    });
+
+    return visible_shape_boxes;
+  }
+
+  const std::vector<std::array<double, 4>>&
   page_storage::get_shape_lines(bool horizontal,
-                                     bool vertical,
-                                     double tolerance)
+                                bool vertical,
+                                double tolerance)
+  {
+    const double tol = std::max(0.0, tolerance);
+
+    const std::lock_guard<std::mutex> guard(shape_queries_mutex);
+    const auto key = std::make_tuple(horizontal, vertical, tol);
+    auto itr = shape_lines.find(key);
+    if(itr == shape_lines.end())
+      {
+        itr = shape_lines.emplace(key, find_shape_lines(horizontal, vertical, tol)).first;
+      }
+    return itr->second;
+  }
+
+  std::vector<std::array<double, 4>>
+  page_storage::find_shape_lines(bool horizontal,
+                                 bool vertical,
+                                 double tol) const
   {
     std::vector<std::array<double, 4>> result;
     if(not horizontal and not vertical) { return result; }
-
-    const double tol = std::max(0.0, tolerance);
 
     // a quarter-turn /Rotate swaps the axes between the raw instruction
     // space and the page frame the caller asks about
@@ -447,6 +620,8 @@ namespace pdflib
 
         for(const auto& subpath : instr.get_subpaths())
           {
+            if(is_off_page(subpath)) { continue; }
+
             double curr_x = subpath.get_x0();
             double curr_y = subpath.get_y0();
             double last_x = curr_x;
@@ -519,57 +694,18 @@ namespace pdflib
     return result;
   }
 
-  std::vector<std::array<double, 4>>
+  const std::vector<std::array<double, 4>>&
   page_storage::get_connected_shape_bounding_boxes(double tolerance)
   {
-    std::vector<std::array<double, 4>> boxes;
     const double tol = std::max(0.0, tolerance);
 
-    for(const auto& instr : instructions.get_shape_instructions())
+    const std::lock_guard<std::mutex> guard(shape_queries_mutex);
+    auto itr = connected_shape_boxes.find(tol);
+    if(itr == connected_shape_boxes.end())
       {
-        std::array<double, 4> bbox = {0.0, 0.0, 0.0, 0.0};
-        if(shape_visible_bbox(instr, bbox))
-          {
-            boxes.push_back(to_page_frame(bbox));
-          }
+        itr = connected_shape_boxes.emplace(tol, bbox_merger(get_visible_shape_boxes(), tol).merge()).first;
       }
-
-    std::vector<bool> consumed(boxes.size(), false);
-    std::vector<std::array<double, 4>> result;
-
-    for(size_t i = 0; i < boxes.size(); ++i)
-      {
-        if(consumed[i]) { continue; }
-
-        consumed[i] = true;
-        std::array<double, 4> component = boxes[i];
-
-        bool changed = true;
-        while(changed)
-          {
-            changed = false;
-            for(size_t j = 0; j < boxes.size(); ++j)
-              {
-                if(consumed[j]) { continue; }
-
-                if(bbox_overlaps_with_tolerance(component, boxes[j], tol))
-                  {
-                    component = {
-                      std::min(component[0], boxes[j][0]),
-                      std::min(component[1], boxes[j][1]),
-                      std::max(component[2], boxes[j][2]),
-                      std::max(component[3], boxes[j][3])
-                    };
-                    consumed[j] = true;
-                    changed = true;
-                  }
-              }
-          }
-
-        result.push_back(component);
-      }
-
-    return result;
+    return itr->second;
   }
 
   std::array<double, 4> page_storage::to_page_frame(std::array<double, 4> bbox) const

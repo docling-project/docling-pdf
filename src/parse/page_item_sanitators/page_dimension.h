@@ -252,15 +252,8 @@ namespace pdflib
 	std::vector<double>& x = itr->get_x();
 	std::vector<double>& y = itr->get_y();
 
-	if(x.empty())
-	  {
-	    continue;
-	  }
-
-	const auto [x_min, x_max] = std::minmax_element(x.begin(), x.end());
-	const auto [y_min, y_max] = std::minmax_element(y.begin(), y.end());
-	if(*x_max < page_bbox[0] or page_bbox[2] < *x_min or
-	   *y_max < page_bbox[1] or page_bbox[3] < *y_min)
+	// page_storage leaves the same shapes out of its queries
+	if(x.empty() or utils::values::polyline_outside(x, y, page_bbox))
 	  {
 	    continue;
 	  }
