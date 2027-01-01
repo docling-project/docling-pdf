@@ -545,6 +545,14 @@ if(DOCLING_PDF_BUILD_C_API AND DOCLING_PDF_BUILD_THREADED_TESTS)
         COMMAND run_lifecycle "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance" "${CMAKE_PDF_DATA_DIR}")
     set_tests_properties(run_lifecycle PROPERTIES TIMEOUT 300 ENVIRONMENT "DOCLING_PDF_RESOURCES=")
 
+    # The same pages and pixels under every floating-point rounding mode of the calling thread.
+    add_executable(rounding_mode tests/cpp/test_rounding_mode.cpp)
+    set_target_properties(rounding_mode PROPERTIES INCLUDE_DIRECTORIES "")
+    target_link_libraries(rounding_mode PRIVATE docling_pdf_sdk)
+    add_test(NAME rounding_mode COMMAND rounding_mode "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance")
+    set_tests_properties(rounding_mode PROPERTIES
+        TIMEOUT 120 ENVIRONMENT "DOCLING_PDF_RESOURCES=${CMAKE_PDF_DATA_DIR}")
+
     # L29: concurrent first parsers through dpdf_parser_create (the TSan proof builds this file).
     add_executable(font_init_concurrency tests/cpp/test_font_init_concurrency.cpp)
     set_target_properties(font_init_concurrency PROPERTIES INCLUDE_DIRECTORIES "")

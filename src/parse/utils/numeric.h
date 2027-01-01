@@ -22,6 +22,7 @@
 #define PDF_UTILS_NUMERIC_H
 
 #include <algorithm>
+#include <cfenv>
 #include <clocale>
 #include <cstddef>
 #include <cstdlib>
@@ -221,6 +222,39 @@ namespace utils
       locale_t numeric = static_cast<locale_t>(0);
       locale_t previous = static_cast<locale_t>(0);
 #endif
+    };
+
+    // Runs the current thread with the default floating-point rounding mode
+    // (round to nearest) until destroyed, then restores the thread's previous
+    // mode. Canvas sizes, coordinates and pixels depend on the mode, and a
+    // new thread may inherit the one of the thread that starts it.
+    class round_to_nearest_scope
+    {
+    public:
+
+      round_to_nearest_scope():
+        previous(std::fegetround())
+      {
+        if (previous != FE_TONEAREST)
+          {
+            std::fesetround(FE_TONEAREST);
+          }
+      }
+
+      ~round_to_nearest_scope()
+      {
+        if (previous != FE_TONEAREST)
+          {
+            std::fesetround(previous);
+          }
+      }
+
+      round_to_nearest_scope(const round_to_nearest_scope&) = delete;
+      round_to_nearest_scope& operator=(const round_to_nearest_scope&) = delete;
+
+    private:
+
+      int previous;
     };
 
   }

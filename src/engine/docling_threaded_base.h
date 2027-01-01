@@ -587,6 +587,8 @@ namespace docling
                 {
                   // QPDF's annotation helpers read reals via atof, which follows LC_NUMERIC (page extraction)
                   utils::numeric::c_numeric_locale_scope c_numeric_locale;
+                  // a worker may start with the rounding mode of the thread that starts the run
+                  utils::numeric::round_to_nearest_scope round_to_nearest;
                   static_cast<Derived*>(this)->worker_loop();
                 }
               catch(const std::exception& exc)

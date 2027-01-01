@@ -36,6 +36,7 @@
 #include <capi/xmp_text.h>
 #include <engine/docling_editor.h>
 #include <engine/docling_threaded_parser.h>
+#include <parse/utils/numeric.h>
 #include <parse/utils/render_instructions_export.h>
 #include <render/blend2d_renderer.h>
 
@@ -686,11 +687,12 @@ namespace
       }
   }
 
-  // Runs `body`, turning every exception into a status and an error (rule 3).
+  // Runs `body` under the default rounding mode, turning every exception into a status and an error (rule 3).
   template<typename F>
   dpdf_status guarded(dpdf_error_t** err, F&& body) noexcept
   {
     if(err != nullptr) { *err = nullptr; }
+    const utils::numeric::round_to_nearest_scope round_to_nearest;
     try
       {
         return body();
@@ -2328,6 +2330,7 @@ DPDF_API dpdf_status dpdf_page_to_user_space(const dpdf_page_t* page, double x0,
 DPDF_API dpdf_status dpdf_page_size(const dpdf_page_t* page, double* width, double* height)
 {
   if(page == nullptr or width == nullptr or height == nullptr) { return DPDF_ERR_INVALID_ARGUMENT; }
+  const utils::numeric::round_to_nearest_scope round_to_nearest;
   const auto bbox = page->storage->get_page_dimension().get_bbox();
   *width = bbox[2] - bbox[0];
   *height = bbox[3] - bbox[1];
